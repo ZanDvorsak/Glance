@@ -31,8 +31,9 @@ public partial class LiveLeaseTests
     /// <summary>A monotonic clock the test moves by hand.</summary>
     private sealed class Clock
     {
-        public TimeSpan Now = TimeSpan.FromHours(5);
-        public void Advance(double seconds) => Now += TimeSpan.FromSeconds(seconds);
+        private long _ticks = TimeSpan.FromHours(5).Ticks;   // read by the tray's timer thread too
+        public TimeSpan Now => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
+        public void Advance(double seconds) => Interlocked.Add(ref _ticks, TimeSpan.FromSeconds(seconds).Ticks);
     }
 
     /// <summary>
@@ -51,15 +52,20 @@ public partial class LiveLeaseTests
         public readonly string Pipe;
         public int Changes;   // how often the host said the live theme or pin may have changed
 
-        public FakeTray(string pipe, Action<ControlVerb>? beforeApply = null, TimeSpan? lease = null, TimeSpan? tick = null)
+        /// <param name="clock">The lease's clock; by default the real monotonic one.</param>
+        public FakeTray(string pipe, Action<ControlVerb>? beforeApply = null, TimeSpan? lease = null, TimeSpan? tick = null, Clock? clock = null)
         {
             Pipe = pipe;
             _beforeApply = beforeApply;
-            Host = new TrayLiveHost(_gate, () => Changes++, AddLog, lease, tick: tick);
-            Server = new TrayControlServer(pipe, Execute, Host.ConnectionClosed, AddLog);
+            Host = new TrayLiveHost(_gate, () => Changes++, AddLog, lease, clock is null ? null : () => clock.Now, tick: tick);
+            Server = new TrayControlServer(pipe, Execute, c => { Host.ConnectionClosed(c); Interlocked.Increment(ref _closed); }, AddLog);
         }
 
         public TrayLiveState State => Host.State;
+
+        private int _closed;
+        /// <summary>How many connections this tray has closed (a sync point for "the old connection is gone").</summary>
+        public int ClosedConnections => Volatile.Read(ref _closed);
 
         /// <summary>Set after each command was applied (outside the lock).</summary>
         public Action<ControlVerb>? AfterApply;
@@ -218,9 +224,15 @@ public partial class LiveLeaseTests
     public async Task M5_the_link_reaches_a_tray_that_was_restarted()   // guard: a dead connection is replaced, not reused for ever
     {
         var pipe = TestPipe();
-        using var link = new TrayLink(pipe);
-        using (var first = new FakeTray(pipe)) Assert.StartsWith("OK", await link.SendAsync(ControlCommand.Status));
-        await Task.Delay(300);   // the old tray's connection is gone now
+        // the connect timeout is generous: the new tray creates its pipe on its own task, and a busy machine took more than the
+        // editor's 1 s; this test is about replacing a dead connection, not about how long a connect may take
+        using var link = new TrayLink(pipe, connectTimeoutMs: TestWait.GenerousMs);
+        var first = new FakeTray(pipe);
+        Assert.StartsWith("OK", await link.SendAsync(ControlCommand.Status));
+        first.Dispose();
+        // a sync point instead of a 300 ms pause: the old tray has closed the link's connection, so the next command can only
+        // be answered over a new one
+        Assert.True(await Eventually(() => first.ClosedConnections == 1, TestWait.GenerousMs), "the old tray never closed the connection");
         using var second = new FakeTray(pipe);
         Assert.StartsWith("OK", await link.SendAsync(ControlCommand.Status));
     }
@@ -262,7 +274,9 @@ public partial class LiveLeaseTests
     {
         using var tray = new FakeTray(TestPipe());
         var pipe = tray.Pipe;
-        var found = await Task.Run(() => TrayPresence.Probe(() => ControlPipeClient.Send(pipe, ControlCommand.Status), () => Array.Empty<bool?>()));
+        // the probe's question goes over the real pipe; the timeouts are generous because this is about asking, not about how
+        // fast a busy machine answers (with the editor's 800 ms, CI's small runner sometimes got no reply in time)
+        var found = await Task.Run(() => TrayPresence.Probe(() => ControlPipeClient.Send(pipe, ControlCommand.Status, TestWait.GenerousMs, TestWait.GenerousMs), () => Array.Empty<bool?>()));
         Assert.Equal(TrayState.Answering, found);
         var silent = await Task.Run(() => TrayPresence.Probe(() => ControlPipeClient.Send(TestPipe(), ControlCommand.Status), () => new bool?[] { true }));
         Assert.Equal(TrayState.NotAnswering, silent);
@@ -348,19 +362,25 @@ public partial class LiveLeaseTests
     public async Task M5_a_closed_link_answers_at_once_with_no_reply()
     {
         var link = new TrayLink(TestPipe());
-        Assert.True(link.Close(TimeSpan.FromSeconds(1)));
-        var watch = Stopwatch.StartNew();
-        Assert.Null(await link.SendAsync(ControlCommand.Status));
-        Assert.True(watch.ElapsedMilliseconds < 500, $"took {watch.ElapsedMilliseconds} ms");
+        Assert.True(link.Close(TestWait.Generous));   // nothing was queued, so the worker ends at once; the budget only absorbs a busy machine
+        // "at once" without a stopwatch: the answer is there before SendAsync returns, so no connect (1 s) or reply wait (5 s) was tried.
+        // (Measuring the await instead timed the thread pool's continuation, which a busy machine can delay past any limit.)
+        var reply = link.SendAsync(ControlCommand.Status);
+        Assert.True(reply.IsCompleted, "a closed link queued the command instead of answering at once");
+        Assert.Null(await reply);
     }
 
     [Fact]
     public async Task M5_a_tray_that_does_not_answer_in_time_costs_one_timeout_and_the_link_recovers()
     {
+        // the first command is held until the link has given up on it (a gate, not a 1.5 s sleep racing a 400 ms timeout); the
+        // link keeps its real 5 s reply timeout, so the second, normal command cannot miss it on a busy machine
         int slow = 1;
-        using var tray = new FakeTray(TestPipe(), beforeApply: _ => { if (Interlocked.Exchange(ref slow, 0) == 1) Thread.Sleep(1500); });
-        using var link = new TrayLink(tray.Pipe, replyTimeout: TimeSpan.FromMilliseconds(400));
-        Assert.Null(await link.SendAsync(ControlCommand.Status));                   // given up after 400 ms, connection dropped
+        using var gaveUp = new ManualResetEventSlim();
+        using var tray = new FakeTray(TestPipe(), beforeApply: _ => { if (Interlocked.Exchange(ref slow, 0) == 1) gaveUp.Wait(TestWait.Generous); });
+        using var link = new TrayLink(tray.Pipe, connectTimeoutMs: TestWait.GenerousMs);
+        Assert.Null(await link.SendAsync(ControlCommand.Status));                   // given up after the reply timeout, connection dropped
+        gaveUp.Set();                                                                // now the tray answers, late, on the dropped connection
         Assert.StartsWith("OK", await link.SendAsync(ControlCommand.Status));       // a new connection; the late reply is not mixed in
     }
 

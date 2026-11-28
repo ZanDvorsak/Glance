@@ -369,20 +369,23 @@ public class SensorPipeTests
     public async Task A_client_receives_what_the_server_publishes_and_drops_it_when_the_server_stops()
     {
         var name = "glance-test-" + Guid.NewGuid().ToString("N");   // never the real pipe name: a runner may be running on this PC
-        var server = new SensorPipeServer(name);
+        // one clock for both ends, and it never moves: the 2 s stale time cannot run out while a busy machine connects or
+        // delivers, so "no data" below can only mean the client dropped the snapshot because the server went away
+        var clock = new ManualClock();
+        var server = new SensorPipeServer(name, null, null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 12.5f, "%"), new SensorInfo("/b", "hw", "B", "Fan", 800, "RPM") });
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(2), trustedOwners: TestPipes.Own);   // the test server runs as this user, not as the service
+        using var client = new PipeSensorClient(name, TimeSpan.FromSeconds(2), TestPipes.Own, clock.Now);   // the test server runs as this user, not as the service
 
-        Assert.True(await WaitFor(() => client.HasData, 6000), "the client never received data");
+        Assert.True(await WaitFor(() => client.HasData, TestWait.GenerousMs), "the client never received data");
         Assert.Equal(new[] { "/a", "/b" }, client.Snapshot.Select(s => s.Id).ToArray());
         Assert.Equal(12.5f, client.Snapshot[0].Value);
 
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 99f, "%") });
-        Assert.True(await WaitFor(() => client.Snapshot.Count == 1 && client.Snapshot[0].Value == 99f, 6000), "updates did not arrive");
+        Assert.True(await WaitFor(() => client.Snapshot.Count == 1 && client.Snapshot[0].Value == 99f, TestWait.GenerousMs), "updates did not arrive");
 
         server.Dispose();
-        Assert.True(await WaitFor(() => !client.HasData, 8000), "stale data was still reported as live after the server stopped");
+        Assert.True(await WaitFor(() => !client.HasData, TestWait.GenerousMs), "stale data was still reported as live after the server stopped");
         Assert.Empty(client.Snapshot);
     }
 

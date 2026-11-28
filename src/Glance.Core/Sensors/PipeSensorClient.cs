@@ -22,13 +22,22 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
     private long _sequence;
 
     private readonly IReadOnlyList<System.Security.Principal.SecurityIdentifier> _trustedOwners;
+    private readonly Func<long> _now;
 
     /// <param name="trustedOwners">Who may serve the pipe: default SYSTEM or Administrators (the Glance service). Tests pass the owner of their own test pipes (TestPipes.Own).</param>
     public PipeSensorClient(string? pipeName = null, TimeSpan? staleAfter = null, IEnumerable<System.Security.Principal.SecurityIdentifier>? trustedOwners = null)
+        : this(pipeName, staleAfter, trustedOwners, null) { }
+
+    /// <param name="nowMs">
+    /// Tests: the monotonic clock (ms) that decides staleness. Shared with the test's <see cref="SensorPipeServer"/>, a snapshot's
+    /// age then grows only when the test moves the clock, never because the machine is busy.
+    /// </param>
+    internal PipeSensorClient(string? pipeName, TimeSpan? staleAfter, IEnumerable<System.Security.Principal.SecurityIdentifier>? trustedOwners, Func<long>? nowMs)
     {
         _pipeName = pipeName ?? PipeName;
         _trustedOwners = (trustedOwners ?? Glance.Core.Service.PipeServerCheck.ServiceOwners).ToArray();
         _staleAfterMs = (long)(staleAfter ?? TimeSpan.FromSeconds(5)).TotalMilliseconds;
+        _now = nowMs ?? (() => Environment.TickCount64);
         Task.Run(Loop);
     }
 
@@ -40,7 +49,7 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
     /// </summary>
     public bool HasData
     {
-        get { lock (_lock) return _snapshot.Count > 0 && Environment.TickCount64 - _lastUpdateMs < _staleAfterMs; }
+        get { lock (_lock) return _snapshot.Count > 0 && _now() - _lastUpdateMs < _staleAfterMs; }
     }
 
     public void Update() { }
@@ -62,7 +71,7 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
                     {
                         _snapshot = feed.Sensors;
                         _sequence = feed.Seq;
-                        _lastUpdateMs = Environment.TickCount64 - feed.AgeMs;   // when the service read it, not when it was re-sent
+                        _lastUpdateMs = _now() - feed.AgeMs;   // when the service read it, not when it was re-sent
                     }
                 }
             }
@@ -70,6 +79,7 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
             catch (Exception) { /* sender not running or disconnected: retry */ }
 
             lock (_lock) _snapshot = Array.Empty<SensorInfo>();   // the connection is gone: drop the old values
+            Interlocked.Increment(ref _attemptsEnded);
             try { await Task.Delay(1000, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
         }
     }
@@ -90,6 +100,11 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
 
     /// <summary>The number of the last snapshot received (it grows by one with each new snapshot the service publishes).</summary>
     public long Sequence { get { lock (_lock) return _sequence; } }
+
+    private int _attemptsEnded;
+
+    /// <summary>Tests: how many connection attempts have ended (refused, failed or closed), each followed by dropping the snapshot.</summary>
+    internal int AttemptsEnded => Volatile.Read(ref _attemptsEnded);
 
     public void Dispose() => _cts.Cancel();
 }

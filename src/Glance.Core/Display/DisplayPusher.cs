@@ -287,6 +287,13 @@ public sealed class DisplayPusher : IDisposable
     /// <summary>Stops sending and closes the display, turning it black so it does not keep a stale frame. Same as <c>Stop(blank: true)</c>.</summary>
     public void Dispose() => Stop(blank: true);
 
+    /// <summary>
+    /// Tests: how <see cref="Stop(bool, TimeSpan)"/> waits for the loop (default <c>Task.Wait(timeout)</c>). A test records the
+    /// timeout the caller asked for, so "never waits longer than the budget" is checked exactly instead of with a stopwatch
+    /// that a busy machine can push past the budget.
+    /// </summary>
+    internal Func<Task, TimeSpan, bool>? WaitForLoop { get; set; }
+
     /// <summary>Stops with the generous default bound, <see cref="StopTimeout"/>. See <see cref="Stop(bool, TimeSpan)"/>.</summary>
     public bool Stop(bool blank) => Stop(blank, StopTimeout);
 
@@ -307,7 +314,7 @@ public sealed class DisplayPusher : IDisposable
         if (blank) _blankOnStop = true;   // set before cancelling, so the loop sees it when it wakes
         try { _cts.Cancel(); } catch (ObjectDisposedException) { /* already stopped */ }
         bool finished;
-        try { finished = _task.Wait(timeout); }
+        try { finished = WaitForLoop is { } wait ? wait(_task, timeout) : _task.Wait(timeout); }
         catch (AggregateException) { finished = true; }   // Loop catches everything, but be safe
         if (!finished) return false;
         Close();   // no-op when the loop already closed it; needed when the loop had faulted on its own

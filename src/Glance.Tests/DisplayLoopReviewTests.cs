@@ -36,17 +36,22 @@ public class DisplayLoopReviewTests
     [Fact]
     public void Stop_that_times_out_returns_false_and_the_loop_closes_the_display_after_its_transfer()
     {
-        var lcd = new FakeDisplay { BlitDelayMs = 1500 };
+        // the transfer is held by a gate the test opens only after Stop returned (before: a 1.5 s transfer and a 1 s stopwatch,
+        // which a busy machine pushed past 1 s, and a Stop slower than the transfer would even have found it finished)
+        using var transfer = new ManualResetEventSlim();
+        var lcd = new FakeDisplay { BlitGate = transfer };
         var p = new DisplayPusher(Ticking, NoSensors, 7, lcd, Fast);
-        Assert.True(lcd.BlitStarted.Wait(5000), "the loop never started a transfer");
+        Assert.True(lcd.BlitStarted.Wait(TestWait.Generous), "the loop never started a transfer");
 
-        var sw = Stopwatch.StartNew();
-        Assert.False(p.Stop(blank: true, TimeSpan.FromMilliseconds(100)));
-        Assert.True(sw.ElapsedMilliseconds < 1000, $"Stop took {sw.ElapsedMilliseconds} ms despite its 100 ms bound");
+        var asked = TimeSpan.MaxValue;
+        p.WaitForLoop = (loop, timeout) => { asked = timeout; return loop.Wait(timeout); };
+        Assert.False(p.Stop(blank: true, TimeSpan.FromMilliseconds(100)));   // returns while the transfer is still held: it did not wait for it
+        Assert.Equal(TimeSpan.FromMilliseconds(100), asked);                 // and it waited only as long as it was told
         Assert.Equal(0, lcd.Disposes);   // still in the transfer: not closed underneath it
         Assert.False(p.IsClosed);
 
-        Assert.True(WaitUntil(() => lcd.Disposes == 1), "the loop never closed the display");
+        transfer.Set();                  // the slow transfer ends
+        Assert.True(WaitUntil(() => lcd.Disposes == 1, TestWait.GenerousMs), "the loop never closed the display");
         Assert.True(p.IsClosed);
         Assert.Equal(1, lcd.Blanks);     // the slow transfer succeeded, so the requested blank still happens
         Assert.Equal(0, lcd.DisposedDuringTransfer);

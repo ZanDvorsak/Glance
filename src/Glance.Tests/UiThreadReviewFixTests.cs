@@ -40,18 +40,24 @@ public class UiThreadReviewFixTests
     [Fact]
     public void M1_closing_while_an_open_is_still_running_waits_for_it_and_leaves_the_display_black()
     {
-        // Send to display was just ticked: the open is on the queue and takes 500 ms (service pipe, USB).
+        // Send to display was just ticked: the open is on the queue and still running (service pipe, USB). The open signals from
+        // inside (past TryOpen's power check, so the Quit below really comes while it runs) and finishes only when the test says.
+        // Before, a "started" event was set before TryOpen, so on a busy machine the Quit could come first and nothing opened.
         var power = new DisplayPowerPolicy();
         var opener = new FakeOpener();
-        var slot = new PusherSlot(power, () => { Thread.Sleep(500); return opener.Open(); });
+        using var inOpen = new ManualResetEventSlim();
+        using var finishOpen = new ManualResetEventSlim();
+        // the late open closes itself with this stop budget; this test is about the order, not the 2 s budget (PowerPhase2Tests time that)
+        var slot = new PusherSlot(power, () => { inOpen.Set(); finishOpen.Wait(TestWait.Generous); return opener.Open(); }) { QuickStop = TestWait.Generous };
         var queue = new SerialWork();
-        var started = new ManualResetEventSlim();
-        _ = queue.Run(() => { started.Set(); return slot.TryOpen(out _); });
-        Assert.True(started.Wait(2000));
+        _ = queue.Run(() => slot.TryOpen(out _));
+        Assert.True(inOpen.Wait(TestWait.Generous), "the open never started");
 
         power.Handle(PowerEvent.Quit);
         var exit = slot.ReleaseOnExit(queue);
-        Assert.True(exit.Wait(PowerBlank.SessionEndBudget), "the exit blank did not finish within the budget");
+        Assert.False(exit.IsCompleted, "the exit blank did not wait for the open still running");
+        finishOpen.Set();
+        Assert.True(exit.Wait(TestWait.Generous), "the exit blank never finished");
 
         Assert.Null(slot.Current);
         lock (opener.Displays)

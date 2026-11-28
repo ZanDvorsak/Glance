@@ -107,9 +107,24 @@ public static class AtomicFile
     /// <summary>
     /// Runs <paramref name="read"/> and tries again for <see cref="RetryBudget"/> while the file is busy (a sharing or
     /// lock violation: another program has it open) or does not parse yet (another program is halfway through writing
-    /// it in place). Anything else (missing file, access denied, disk errors) fails at once.
+    /// it in place). A missing file or "access denied" is tried again only <see cref="MidReplaceRetries"/> times (a save may
+    /// be replacing it right now); anything else (disk errors) fails at once.
     /// </summary>
-    public static T ReadWithRetry<T>(Func<T> read) => Retry(read, ex => IsSharingOrLock(ex) || ex is JsonException);
+    public static T ReadWithRetry<T>(Func<T> read)
+    {
+        int midReplace = 0;
+        return Retry(read, ex => IsSharingOrLock(ex) || ex is JsonException || (MaybeMidReplace(ex) && ++midReplace <= MidReplaceRetries));
+    }
+
+    /// <summary>
+    /// While a save renames the new file over the old one (this class's POSIX rename, or <c>MoveFileEx</c>), Windows can show a
+    /// reader that opens the name, for a moment, no file at all or the old one "delete pending", which it reports as access
+    /// denied. A read tries again this many times (50 ms apart) for that; a file that is really missing or unreadable then
+    /// still fails after 150 ms, not after the whole <see cref="RetryBudget"/> (the editor reads on its UI thread, review L3).
+    /// </summary>
+    internal const int MidReplaceRetries = 3;
+
+    private static bool MaybeMidReplace(Exception ex) => ex is FileNotFoundException or UnauthorizedAccessException;
 
     /// <summary>
     /// Deletes temporary files that a crash left next to <paramref name="path"/>: only names this class makes

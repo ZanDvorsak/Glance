@@ -121,18 +121,24 @@ public sealed class TrayDisplayOpenerTests
             throw new IOException("no display");
         });
         bool second = true;
+        var startTook = TimeSpan.Zero;
         var o = UiLikeContext.Run(() =>
         {
             uiThread = Environment.CurrentManagedThreadId;
+            var sw = Stopwatch.StartNew();   // only the two calls: the UI thread's own start-up and join are not the code under test
             Assert.True(opener.Start(4, null));
             second = opener.Start(4, null);
+            startTook = sw.Elapsed;
         }, TimeSpan.FromSeconds(8));
+        // the UI thread is done while the open is still held by `release`, which only the test sets, below
+        bool openStillRunning = opener.IsOpening;
         release.Set();
-        Assert.True(o.Finished);
+        Assert.True(o.Finished, $"the UI thread waited for the open ({o.Took.TotalSeconds:0.0} s)");
         Assert.Null(o.Error);
-        Assert.True(o.Took < TimeSpan.FromSeconds(1), $"the UI thread waited {o.Took.TotalSeconds:0.0} s");
+        Assert.True(openStillRunning, "the UI thread returned only after the open had finished");
+        Assert.True(startTook < TimeSpan.FromSeconds(1), $"the UI thread waited {startTook.TotalSeconds:0.0} s");
         Assert.False(second);   // one attempt at a time
-        Assert.True(SpinWait.SpinUntil(() => owner.Failures == 1, 5000));
+        Assert.True(SpinWait.SpinUntil(() => owner.Failures == 1, TestWait.Generous));
         Assert.NotEqual(uiThread, openThread);
         Assert.Equal("no display", owner.Failed);
     }

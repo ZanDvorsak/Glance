@@ -39,14 +39,17 @@ public sealed partial class DisplayServiceTests
         var name = "glance-test-" + Guid.NewGuid().ToString("N");
         var log = new List<string>();
         var squatter = new NamedPipeServerStream(name, PipeDirection.InOut, 254, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), m => { lock (log) log.Add(m); });
+        // the snapshot's age runs on a clock that never moves: it was published before the squatter left, and the server
+        // tries the name again only every 2 s, so on the real clock it was often older than the 3 s stale time on arrival
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), m => { lock (log) log.Add(m); }, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1, "%") });
 
-        Assert.True(await Eventually(() => { lock (log) return log.Any(l => l.Contains("taken")); }, 4000), "the squatted sensor pipe was not reported");
+        Assert.True(await Eventually(() => { lock (log) return log.Any(l => l.Contains("taken")); }, TestWait.GenerousMs), "the squatted sensor pipe was not reported");
         squatter.Dispose();
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(3), trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => client.HasData, 8000), "the sensor pipe was not served after the squatter left");
+        using var client = new PipeSensorClient(name, TimeSpan.FromSeconds(3), TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => client.HasData, TestWait.GenerousMs), "the sensor pipe was not served after the squatter left");
     }
 
     [Fact]
@@ -88,7 +91,7 @@ public sealed partial class DisplayServiceTests
     [Fact]
     public async Task M2_one_session_cannot_hold_more_than_its_share_of_connections()
     {
-        StartServer();
+        StartServer(idleTimeout: TimeSpan.FromMinutes(10));   // this test is about the per-session limit, never the idle close
         _clientSession = ThisSession + 1;
         var held = new List<NamedPipeClientStream>();
         try
@@ -96,19 +99,26 @@ public sealed partial class DisplayServiceTests
             for (int i = 0; i < 5; i++)
             {
                 var c = new NamedPipeClientStream(".", _pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
-                await c.ConnectAsync(3000);
+                await c.ConnectAsync(TestWait.GenerousMs);
                 held.Add(c);
-                await Task.Delay(50);
+                if (i < 4)
+                {
+                    // a sync point instead of a 50 ms pause: the server counts a connection before it reads from it, so a reply
+                    // means this one is counted before the next connects (each is served on its own task, in any order otherwise)
+                    using var cts = new CancellationTokenSource(TestWait.Generous);
+                    await c.WriteAsync(DisplayWire.EncodeRequest(DisplayOp.Status, ReadOnlySpan<byte>.Empty), cts.Token);
+                    await DisplayWire.ReadReplyAsync(c, cts.Token);
+                }
             }
-            async Task<bool> ClosedSoon(NamedPipeClientStream c)
+            async Task<bool> Closed(NamedPipeClientStream c, TimeSpan within)
             {
-                using var cts = new CancellationTokenSource(1500);
+                using var cts = new CancellationTokenSource(within);
                 try { return await c.ReadAsync(new byte[1], cts.Token) == 0; }
                 catch (IOException) { return true; }
                 catch (OperationCanceledException) { return false; }
             }
-            Assert.True(await ClosedSoon(held[4]), "the fifth connection from one session was kept");
-            Assert.False(await ClosedSoon(held[0]), "the first connection was closed too");
+            Assert.True(await Closed(held[4], TestWait.Generous), "the fifth connection from one session was kept");
+            Assert.False(await Closed(held[0], TimeSpan.FromMilliseconds(1500)), "the first connection was closed too");
         }
         finally { foreach (var c in held) c.Dispose(); }
     }

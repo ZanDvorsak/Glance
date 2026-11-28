@@ -102,15 +102,20 @@ public class PowerBlankTimingTests
     public void A_stalled_display_is_released_within_the_budget_and_not_reopened_while_it_is_still_held(PowerEvent e)
     {
         var (slot, power, _, _) = Running(blitDelayMs: 10_000);   // a transfer that hangs far longer than Windows waits
+        // the wait for the loop is real; the test records how long the owner asked for. Checking that number instead of a
+        // stopwatch keeps the rule exact ("never waits past its budget, 300 ms short of Windows'") while a busy machine's
+        // scheduling, which once pushed the stopwatch to 2 s on a 1.5 s budget, cannot fail it
+        var asked = TimeSpan.MaxValue;
+        slot.Current!.WaitForLoop = (loop, timeout) => { asked = timeout; return loop.Wait(timeout); };
         power.Handle(e);
         var sw = Stopwatch.StartNew();
         var result = slot.BlankForPowerEvent(e, out var hadOne);
         sw.Stop();
-        _out.WriteLine($"{e}: stalled display -> {result} after {sw.ElapsedMilliseconds} ms (budget {PowerBlank.BudgetFor(e).TotalMilliseconds} ms)");
+        _out.WriteLine($"{e}: stalled display -> {result} after {sw.ElapsedMilliseconds} ms, asked {asked.TotalMilliseconds} ms (budget {PowerBlank.BudgetFor(e).TotalMilliseconds} ms)");
 
         Assert.True(hadOne);
         Assert.Equal(PowerBlank.Result.TimedOut, result);
-        Assert.True(sw.Elapsed < PowerBlank.BudgetFor(e), $"took {sw.ElapsedMilliseconds} ms");
+        Assert.True(asked <= PowerBlank.OwnerBudgetFor(e), $"waited up to {asked.TotalMilliseconds} ms for a stuck transfer");
         Assert.Null(slot.Current);
         Assert.NotNull(slot.StillClosing());   // the stuck loop still holds the device: it must not be opened again yet
     }
@@ -139,16 +144,31 @@ public class PowerBlankTimingTests
     public void A_working_display_is_blanked_well_within_the_budget(PowerEvent e)
     {
         var (slot, power, lcd, _) = Running(blitDelayMs: 400);   // about the real display's full-frame time
+        // "well within the budget" without a stopwatch: the owner asks for no more than its budget, and the loop then needs no
+        // more than the transfer already under way (400 ms here, like the real display), one blank and the close. A stopwatch
+        // over that also timed a busy machine's scheduling. The wait is generous so "blanked" depends on the loop, not on the load.
+        var asked = TimeSpan.MaxValue;
+        int callsBeforeStop = -1;
+        slot.Current!.WaitForLoop = (loop, timeout) =>
+        {
+            asked = timeout;
+            callsBeforeStop = lcd.Calls.Count;   // the loop is still sending the frame under way; it logs a transfer when it ends
+            return loop.Wait(TestWait.Generous);
+        };
         power.Handle(e);
         var sw = Stopwatch.StartNew();
         var result = slot.BlankForPowerEvent(e, out _);
         sw.Stop();
-        _out.WriteLine($"{e}: working display -> {result} after {sw.ElapsedMilliseconds} ms (budget {PowerBlank.BudgetFor(e).TotalMilliseconds} ms)");
+        _out.WriteLine($"{e}: working display -> {result} after {sw.ElapsedMilliseconds} ms, asked {asked.TotalMilliseconds} ms (budget {PowerBlank.BudgetFor(e).TotalMilliseconds} ms)");
 
         Assert.Equal(PowerBlank.Result.Blanked, result);
         Assert.Equal(1, lcd.Blanks);
         Assert.Equal(1, lcd.Disposes);
-        Assert.True(sw.Elapsed < PowerBlank.BudgetFor(e), $"took {sw.ElapsedMilliseconds} ms");
+        Assert.True(asked <= PowerBlank.OwnerBudgetFor(e), $"asked to wait {asked.TotalMilliseconds} ms");
+        string[] afterStop;
+        afterStop = lcd.Calls.Skip(callsBeforeStop).ToArray();   // the loop has ended: nothing adds to it now
+        Assert.True(afterStop.Count(c => c == "blit") <= 1, $"the loop sent more than the frame under way after the stop: {string.Join(", ", afterStop)}");
+        Assert.Equal(new[] { "blank", "dispose" }, afterStop.Where(c => c != "blit"));
         Assert.Null(slot.StillClosing());
     }
 }

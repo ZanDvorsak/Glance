@@ -285,11 +285,13 @@ public class AtomicSaveTests
     [Fact]
     public void A_theme_read_of_a_missing_file_fails_at_once()
     {
+        // "at once" = without waiting out the retry budget: only the few short tries a file being replaced right now needs
+        // (docs/design/fix-flaky-tests.md), 150 ms of the 1 s budget
         using var dir = new TempDir();
         var fake = new FakeRetryClock();
         using (AtomicFile.UseClock(fake))
             Assert.Throws<FileNotFoundException>(() => AtomicFile.ReadWithRetry(() => Theme.Load(dir.Combine("theme.json"))));
-        Assert.Equal(0, fake.Waits);
+        Assert.Equal(AtomicFile.MidReplaceRetries, fake.Waits);
     }
 
     // ---- .glance export -----------------------------------------------------------------------------------------

@@ -27,6 +27,10 @@ public static class ControlPipeClient
             ? Send(pipeName, command.Encode(), LiveConnectTimeoutMs, LiveReplyTimeoutMs)
             : Send(pipeName, command.Encode(), ConnectTimeoutMs, ReplyTimeoutMs);
 
+    /// <summary>Tests: the same exchange with their own timeouts (generous ones, where the test is about the reply and not the timeout).</summary>
+    internal static string? Send(string pipeName, ControlCommand command, int connectTimeoutMs, int replyTimeoutMs) =>
+        Send(pipeName, command.Encode(), connectTimeoutMs, replyTimeoutMs);
+
     private static string? Send(string pipeName, string line, int connectTimeoutMs, int replyTimeoutMs)
     {
         try

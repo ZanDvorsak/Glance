@@ -141,9 +141,10 @@ public class AtomicSaveReviewTests
         {
             Assert.Throws<IOException>(() => AtomicFile.ReadWithRetry<int>(() => throw new IOException("disk full", diskFull)));
             Assert.Throws<PathTooLongException>(() => AtomicFile.ReadWithRetry<int>(() => throw new PathTooLongException()));
-            Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.ReadWithRetry<int>(() => throw new UnauthorizedAccessException()));
         }
         Assert.Equal(0, fake.Waits);
+        // "access denied" moved out: it can also be a file being replaced right now, so it gets a few short tries
+        // (A_file_that_is_really_missing_or_unreadable_fails_after_a_few_short_tries_not_the_whole_budget)
     }
 
     [Fact]
@@ -376,6 +377,45 @@ public class AtomicSaveReviewTests
         Assert.False(read.FromBackup);
         Assert.Equal("two", read.Theme.Name);
         Assert.Null(read.Problem);
+    }
+
+    // ---- found by docs/design/fix-flaky-tests.md: a read that meets a file being replaced -------------------------------
+    // While a save renames the new file over the old one, a reader opening the name can, for a moment, find no file at all or
+    // the old one "delete pending" (Windows reports that as access denied), even with POSIX rename semantics. Seen under load
+    // by A_theme_reader_during_many_saves_... (FileNotFoundException and UnauthorizedAccessException from Theme.Load).
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("delete pending")]
+    public void A_read_that_meets_a_file_being_replaced_tries_again(string seen)
+    {
+        var fake = new FakeRetryClock();
+        int calls = 0;
+        string value;
+        using (AtomicFile.UseClock(fake))
+            value = AtomicFile.ReadWithRetry(() => ++calls switch
+            {
+                1 when seen == "missing" => throw new FileNotFoundException("mid-swap", "theme.json"),
+                1 => throw new UnauthorizedAccessException("Access to the path 'theme.json' is denied."),
+                _ => "the new file",
+            });
+        Assert.Equal("the new file", value);   // before: the first error was thrown, and the runner showed no theme
+        Assert.Equal(1, fake.Waits);
+    }
+
+    [Fact]
+    public void A_file_that_is_really_missing_or_unreadable_fails_after_a_few_short_tries_not_the_whole_budget()
+    {
+        var fake = new FakeRetryClock();
+        using (AtomicFile.UseClock(fake))
+            Assert.Throws<FileNotFoundException>(() => AtomicFile.ReadWithRetry<int>(() => throw new FileNotFoundException("gone", "theme.json")));
+        Assert.Equal(AtomicFile.MidReplaceRetries, fake.Waits);
+        Assert.True(fake.Waits * 50 <= 150, "a missing file must not cost the editor's UI thread the whole retry budget (review L3)");
+
+        var denied = new FakeRetryClock();
+        using (AtomicFile.UseClock(denied))
+            Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.ReadWithRetry<int>(() => throw new UnauthorizedAccessException()));
+        Assert.Equal(AtomicFile.MidReplaceRetries, denied.Waits);
     }
 
     // ---- test gap: a theme reader during many saves --------------------------------------------------------------

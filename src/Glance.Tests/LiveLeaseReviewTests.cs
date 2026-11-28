@@ -190,15 +190,19 @@ public partial class LiveLeaseTests
     [Fact]
     public async Task Nit_status_from_the_editor_keeps_its_live_theme()
     {
-        using var tray = new FakeTray(TestPipe(), lease: TimeSpan.FromMilliseconds(600), tick: TimeSpan.FromMilliseconds(50));
+        // the lease runs on a clock the test moves (a busy machine cannot stretch a gap past it), and after each STATUS the test
+        // also runs the lease check itself, so a STATUS that did not renew the lease would end it here, not only if a tick happened to come
+        var clock = new Clock();
+        using var tray = new FakeTray(TestPipe(), lease: TimeSpan.FromMilliseconds(600), tick: TimeSpan.FromMilliseconds(50), clock: clock);
         using var link = new TrayLink(tray.Pipe);
         Assert.Equal("OK", await link.SendAsync(ControlCommand.Live(LiveJson(), null)));
         for (int i = 0; i < 10; i++)
         {
-            await Task.Delay(150);
+            clock.Advance(0.4);   // two of these without a renewal outlast the lease
             Assert.StartsWith("OK", await link.SendAsync(ControlCommand.Status));   // the probe's STATUS on the same connection
+            tray.Host.Expire();
         }
-        Assert.NotNull(tray.Read(t => t.State.Live));   // 1.5 s, much longer than the lease
+        Assert.NotNull(tray.Read(t => t.State.Live));   // 4 s, much longer than the lease
     }
 
     [Fact]

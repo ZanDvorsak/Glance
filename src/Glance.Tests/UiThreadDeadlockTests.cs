@@ -240,10 +240,12 @@ public sealed class UiThreadDeadlockTests : IDisposable
             await server.FlushAsync(stop.Token);
             try { await Task.Delay(2000, stop.Token); } catch { }
         });
-        started.Wait(5000);
+        Assert.True(started.Wait(TestWait.Generous));
 
+        // the same Send the editor uses, with timeouts long enough for a busy machine but below the watchdog: a reply whose
+        // continuation waits for the blocked UI thread still ends as null after 6 s, so the deadlock is still caught
         string? reply = null;
-        var o = UiLikeContext.Run(() => reply = ControlPipeClient.Send(_pipe, ControlCommand.Status), Watchdog);
+        var o = UiLikeContext.Run(() => reply = ControlPipeClient.Send(_pipe, ControlCommand.Status, 6000, 6000), Watchdog);
         AssertNoDeadlock(o, "ControlPipeClient.Send");
         Assert.Equal("OK STATUS", reply);
     }

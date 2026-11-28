@@ -51,8 +51,9 @@ review"). The proof below is for the first version; the review fixes have their 
   - the rename: sharing and lock violations, and "access denied" unless the target is read-only (a file that another
     program holds open reports "access denied" to a rename; a read-only target says the same and fails at once);
   - `ReadWithRetry(Func<T>)`: sharing and lock violations (`HRESULT` `0x80070020`, `0x80070021`) and `JsonException`
-    (another program is halfway through writing the file in place). A missing file, "access denied", disk full or a path
-    that is too long fail at once.
+    (another program is halfway through writing the file in place). Disk full or a path that is too long fail at once.
+    A missing file or "access denied" is tried 3 more times, 50 ms apart (`MidReplaceRetries`): while a save renames over
+    the file, a reader can briefly find no file or the old one "delete pending" (found later, `docs/design/fix-flaky-tests.md`).
 - Temporary names end in `.tmp`, the backup in `.bak`, kept-aside settings in `.corrupt-<time>`, so the runner's
   `*.json` watcher does not see them. One save raises a `Renamed` event (temp name to `theme.json`). With the
   `MoveFileEx` fallback, a `Deleted` event for the old file comes just before it (measured by the reviewer). The runner
