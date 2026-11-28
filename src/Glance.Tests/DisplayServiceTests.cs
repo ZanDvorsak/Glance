@@ -399,15 +399,18 @@ public sealed partial class DisplayServiceTests : IDisposable
     public async Task The_sensor_client_ignores_a_feed_that_is_not_served_by_the_service()
     {
         var name = "glance-test-" + Guid.NewGuid().ToString("N");
-        using var server = new SensorPipeServer(name, TestPipes.UserOwned(ServicePipeSecurity.Build(Me)));   // a normal user's feed, also when elevated
+        // one clock for the feed and both clients, and it never moves: the snapshot cannot go stale while a busy machine
+        // connects, so the trusting client always gets it, and the squatted one stays empty only because it refused the pipe
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, TestPipes.UserOwned(ServicePipeSecurity.Build(Me)), null, TimeSpan.FromSeconds(1), clock.Now);   // a normal user's feed, also when elevated
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1, "%") });
 
-        using var squatted = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(2));   // trusts only SYSTEM/Administrators
-        using var trusting = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(2), trustedOwners: new[] { TestPipes.User });
-        var until = Environment.TickCount64 + 6000;
-        while (!trusting.HasData && Environment.TickCount64 < until) await Task.Delay(50);
-        Assert.True(trusting.HasData, "the trusting client never got data, so the test proves nothing");
+        using var squatted = new PipeSensorClient(name, TimeSpan.FromSeconds(2), null, clock.Now);   // trusts only SYSTEM/Administrators
+        using var trusting = new PipeSensorClient(name, TimeSpan.FromSeconds(2), new[] { TestPipes.User }, clock.Now);
+        Assert.True(await TestWait.Until(() => trusting.HasData), "the trusting client never got data, so the test proves nothing");
+        // a sync point instead of hoping 1.5 s was enough: the squatted client has tried the pipe twice (or took the data, which the asserts below catch)
+        Assert.True(await TestWait.Until(() => squatted.AttemptsEnded >= 2 || squatted.Snapshot.Count > 0), "the squatted client never tried the pipe, so the test proves nothing");
         await Task.Delay(1500);
         Assert.False(squatted.HasData);
         Assert.Empty(squatted.Snapshot);

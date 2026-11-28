@@ -22,7 +22,7 @@ public sealed class SensorPipeServer : IDisposable
 {
     private readonly CancellationTokenSource _cts = new();
     private sealed record Published(long Seq, long AtMs, string Json);
-    private volatile Published _latest = new(0, Environment.TickCount64, "[]");
+    private volatile Published _latest;
     private TaskCompletionSource _changed = NewSignal();   // completed (and replaced) by each Publish, so clients get it at once
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly string _pipeName;
@@ -32,6 +32,7 @@ public sealed class SensorPipeServer : IDisposable
     private int _instances;   // our live instances; 0 means the name has to be claimed again
     private readonly object _publishLock = new();
     private readonly TimeSpan _resend;
+    private readonly Func<long> _now;
 
     /// <param name="pipeName">Defaults to the name the editor looks for. Tests pass their own so they never collide with a running service.</param>
     /// <param name="security">The pipe's rules; null allows only the current user (the Glance service passes <c>ServicePipeSecurity.Build</c>).</param>
@@ -40,12 +41,15 @@ public sealed class SensorPipeServer : IDisposable
         : this(pipeName, security, log, TimeSpan.FromSeconds(1)) { }
 
     /// <param name="resend">Tests: how long the same snapshot waits before it is sent again (1 s in the service).</param>
-    internal SensorPipeServer(string? pipeName, PipeSecurity? security, Action<string>? log, TimeSpan resend)
+    /// <param name="nowMs">Tests: the monotonic clock (ms) a snapshot's age is measured with; share it with the test's client.</param>
+    internal SensorPipeServer(string? pipeName, PipeSecurity? security, Action<string>? log, TimeSpan resend, Func<long>? nowMs = null)
     {
         _pipeName = pipeName ?? PipeSensorClient.PipeName;
         _security = security;
         _log = log;
         _resend = resend;
+        _now = nowMs ?? (() => Environment.TickCount64);
+        _latest = new(0, _now(), "[]");
     }
 
     /// <summary>
@@ -61,7 +65,7 @@ public sealed class SensorPipeServer : IDisposable
             var json = JsonSerializer.Serialize(clean);
             lock (_publishLock)   // two publishers (Start and the loop) never share or reorder a number
             {
-                _latest = new Published(_latest.Seq + 1, Environment.TickCount64, json);
+                _latest = new Published(_latest.Seq + 1, _now(), json);
                 Interlocked.Exchange(ref _changed, NewSignal()).TrySetResult();
             }
         }
@@ -72,7 +76,7 @@ public sealed class SensorPipeServer : IDisposable
     internal string Line()
     {
         var p = _latest;
-        long age = Math.Max(0, Environment.TickCount64 - p.AtMs);
+        long age = Math.Max(0, _now() - p.AtMs);
         return string.Create(CultureInfo.InvariantCulture, $"{{\"Seq\":{p.Seq},\"AgeMs\":{age},\"Sensors\":{p.Json}}}");
     }
 

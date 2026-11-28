@@ -98,7 +98,7 @@ internal sealed class FakeVideoProcess : IVideoProcess
 /// <summary>Review M9 and its nits: video frame lifetime, ffmpeg restarts while resizing, silent ffmpeg exits.</summary>
 public class VideoFrameTests
 {
-    private static void WaitFor(Func<bool> condition, string what, int ms = 5000) =>
+    private static void WaitFor(Func<bool> condition, string what, int ms = TestWait.GenerousMs) =>   // sync points: generous, only a real hang reaches the deadline
         Assert.True(SpinWait.SpinUntil(condition, ms), "timed out waiting for: " + what);
 
     private sealed class Launcher
@@ -181,7 +181,15 @@ public class VideoFrameTests
         WaitFor(() => l.Count == 1, "ffmpeg started");
         const int frames = 300;
         var seen = new HashSet<SKImage>();
-        var producer = Task.Run(() => { for (int i = 0; i < frames; i++) l[0].Push(i % 2 == 0 ? SKColors.Red : SKColors.Blue); });
+        // the rest of the frames come only once the drawing thread holds the first one: on a busy machine all 300 could
+        // otherwise be decoded before this thread borrowed any, and the test drew nothing (seen empty)
+        using var borrowed = new ManualResetEventSlim();
+        var producer = Task.Run(() =>
+        {
+            l[0].Push(SKColors.Red);
+            Assert.True(borrowed.Wait(TestWait.Generous), "the drawing thread never borrowed a frame");
+            for (int i = 1; i < frames; i++) l[0].Push(i % 2 == 0 ? SKColors.Red : SKColors.Blue);
+        });
         using (var bmp = new SKBitmap(16, 16))
         using (var c = new SKCanvas(bmp))
             while (v.FramesRead < frames)
@@ -189,6 +197,7 @@ public class VideoFrameTests
                 using var lease = v.AcquireFrame();
                 if (lease.Image is { } img)
                 {
+                    borrowed.Set();   // the decoder may go on: this frame is replaced while it is borrowed
                     // let the decoder replace this frame first: a frame wrongly freed while borrowed is then already freed,
                     // so this names the failure instead of a native crash in DrawImage that aborts the whole run (review L4)
                     int n = v.FramesRead;
@@ -336,7 +345,7 @@ public class VideoFrameTests
         using var v = Source(l);
         WaitFor(() => l.Count == 1, "ffmpeg started");
         l[0].Exit(1);
-        WaitFor(() => v.Error is not null, "an error after a silent exit", 3000);
+        WaitFor(() => v.Error is not null, "an error after a silent exit");   // the error stays set: a long wait cannot miss it
         Assert.Contains("exit code 1", v.Error);
     }
 
@@ -430,7 +439,7 @@ public class VideoFrameTests
             Assert.True(File.Exists(clip));
 
             var v = new VideoSource(clip, 32, 32, ImageFit.Stretch);
-            WaitFor(() => v.FramesRead >= 20, "20 frames from ffmpeg (the 1 s clip loops)", 15_000);
+            WaitFor(() => v.FramesRead >= 20, "20 frames from ffmpeg (the 1 s clip loops)");   // about 1.5 s at ffmpeg's real-time pace; the deadline only catches a stop
             Assert.Null(v.Error);
             Assert.InRange(v.LiveFrames, 1, 2);
             v.Dispose();

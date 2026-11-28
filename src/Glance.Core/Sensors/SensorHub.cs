@@ -19,6 +19,7 @@ public sealed class SensorHub : ISensorSource, IDisposable
     private readonly Func<SensorService> _openLocal;
     private readonly Func<List<SensorInfo>> _readDrives;
     private readonly TimeSpan _firstWait;
+    private readonly Func<TimeSpan, CancellationToken, Task> _checkDelay;
     private readonly Task _localLoop;
     private int _disposed;
 
@@ -26,12 +27,18 @@ public sealed class SensorHub : ISensorSource, IDisposable
     public SensorHub(PipeSensorClient? pipe = null) : this(pipe, () => new SensorService(), DriveSensors.Read, TimeSpan.FromMilliseconds(1500)) { }
 
     /// <summary>Tests: fake local sensors and drives (no real sensor is read), and a shorter wait for the service's feed.</summary>
-    internal SensorHub(PipeSensorClient? pipe, Func<SensorService> openLocal, Func<List<SensorInfo>> readDrives, TimeSpan firstWait)
+    /// <param name="checkDelay">
+    /// Tests: how the local loop waits before its first check and between checks (default <see cref="Task.Delay(TimeSpan, CancellationToken)"/>).
+    /// A test passes a gate here so it decides exactly when each check runs, instead of racing the 1 s rhythm.
+    /// </param>
+    internal SensorHub(PipeSensorClient? pipe, Func<SensorService> openLocal, Func<List<SensorInfo>> readDrives, TimeSpan firstWait,
+        Func<TimeSpan, CancellationToken, Task>? checkDelay = null)
     {
         _pipe = pipe ?? new PipeSensorClient();
         _openLocal = openLocal;
         _readDrives = readDrives;
         _firstWait = firstWait;
+        _checkDelay = checkDelay ?? Task.Delay;
         _ = Task.Run(MergeLoop);
         _localLoop = Task.Run(LocalLoop);
     }
@@ -49,6 +56,9 @@ public sealed class SensorHub : ISensorSource, IDisposable
 
     /// <summary>The hub changes between the service's feed and its own sensors only after this many checks in a row (1 s apart) disagree (review L4).</summary>
     public const int SwitchAfterChecks = 2;
+
+    /// <summary>Time between two checks of the feed (and two reads of the local sensors).</summary>
+    internal static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(1);
 
     private const int Undecided = 0, Service = 1, Local = 2;
     private volatile int _source = Undecided;
@@ -96,7 +106,7 @@ public sealed class SensorHub : ISensorSource, IDisposable
     {
         try
         {
-            try { await Task.Delay(_firstWait, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }   // give the service's feed a moment to arrive first
+            try { await _checkDelay(_firstWait, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }   // give the service's feed a moment to arrive first
             while (!_cts.IsCancellationRequested)
             {
                 try
@@ -113,7 +123,7 @@ public sealed class SensorHub : ISensorSource, IDisposable
                     }
                 }
                 catch (Exception ex) { Debug.WriteLine("Local sensors failed: " + ex.Message); }   // try again in a second
-                try { await Task.Delay(1000, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                try { await _checkDelay(CheckInterval, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
             }
         }
         finally

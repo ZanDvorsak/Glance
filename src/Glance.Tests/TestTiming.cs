@@ -50,3 +50,56 @@ internal sealed class LongBudgetClock : RetryClock
 {
     public override TimeSpan Budget => TimeSpan.FromSeconds(30);
 }
+
+/// <summary>
+/// A monotonic millisecond clock that only moves when the test says so. Pass <see cref="Now"/> as <c>nowMs</c> to the code under
+/// test (the sensor pipe's server and client share one), so ages and timeouts depend on the test's steps, not on how busy the machine is.
+/// </summary>
+internal sealed class ManualClock
+{
+    private long _now = 1_000_000;   // any start; never 0, so "age" arithmetic never meets the default of an unset field
+    public long Now() => Interlocked.Read(ref _now);
+    public void Advance(int milliseconds) => Interlocked.Add(ref _now, milliseconds);
+}
+
+/// <summary>
+/// Stands in for a loop's <c>Task.Delay</c> so the test decides when each pass of the loop runs (an explicit sync point instead of
+/// racing the loop's rhythm). <see cref="Step"/> lets the loop past one wait and returns once it is waiting again, so that pass is done.
+/// </summary>
+internal sealed class StepGate
+{
+    private readonly SemaphoreSlim _go = new(0);
+    private int _arrived;
+
+    /// <summary>The delay to hand to the code under test.</summary>
+    public Task Delay(TimeSpan _, CancellationToken ct) { Interlocked.Increment(ref _arrived); return _go.WaitAsync(ct); }
+
+    /// <summary>How often the loop has reached a wait.</summary>
+    public int Arrived => Volatile.Read(ref _arrived);
+
+    /// <summary>True once the loop waits at its first delay (or a later one).</summary>
+    public bool WaitUntilWaiting(int arrivals = 1) => SpinWait.SpinUntil(() => Arrived >= arrivals, TestWait.Generous);
+
+    /// <summary>Runs exactly one pass of the loop: lets it past the wait it is in and waits until it reaches the next one.</summary>
+    public void Step()
+    {
+        int n = Arrived;
+        _go.Release();
+        if (!SpinWait.SpinUntil(() => Arrived > n, TestWait.Generous)) throw new TimeoutException("the loop never came back to its wait");
+    }
+}
+
+/// <summary>Deadlines for waits that are sync points, not part of what a test checks: long enough that only a real hang reaches them.</summary>
+internal static class TestWait
+{
+    public static readonly TimeSpan Generous = TimeSpan.FromSeconds(30);
+    public const int GenerousMs = 30_000;
+
+    /// <summary>Polls <paramref name="condition"/> until it holds or the (generous) deadline passes.</summary>
+    public static async Task<bool> Until(Func<bool> condition, int milliseconds = GenerousMs)
+    {
+        var until = Environment.TickCount64 + milliseconds;
+        while (Environment.TickCount64 < until) { if (condition()) return true; await Task.Delay(20).ConfigureAwait(false); }
+        return condition();
+    }
+}

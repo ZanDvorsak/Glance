@@ -13,6 +13,8 @@ internal sealed class FakeDisplay : IFrameDisplay
     private int _blits, _blanks, _disposes, _disposedDuringTransfer, _usedAfterDispose;
 
     public int BlitDelayMs { get; set; }
+    /// <summary>When set, every transfer waits until the test opens this gate: "a transfer is under way" as a sync point, not a time.</summary>
+    public ManualResetEventSlim? BlitGate { get; set; }
     public Exception? BrightnessError { get; set; }
     /// <summary>Thrown by every Blit (after <see cref="BlitDelayMs"/>), like a display that stopped answering.</summary>
     public Exception? BlitError { get; set; }
@@ -40,6 +42,7 @@ internal sealed class FakeDisplay : IFrameDisplay
         if (_disposed) Interlocked.Increment(ref _usedAfterDispose);
         _inTransfer = true;
         BlitStarted.Set();
+        if (BlitGate is { } gate) gate.Wait(TestWait.Generous);
         if (BlitDelayMs > 0) Thread.Sleep(BlitDelayMs);
         if (BlitError is { } e) { _inTransfer = false; throw e; }
         Interlocked.Increment(ref _blits);

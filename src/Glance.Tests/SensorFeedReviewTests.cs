@@ -110,35 +110,33 @@ public class SensorFeedReviewTests
     public async Task L4_a_short_gap_in_the_service_feed_does_not_open_the_local_sensors()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        // the feed's age runs on a clock the test moves, and the hub checks only when the test steps it: each gap below is stale
+        // at exactly one check, as in real life (stale ~0.6 s, checks 1 s apart), however busy the machine is
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
-        using var stop = new CancellationTokenSource();
-        var gap = new ManualResetEventSlim(true);   // set = publishing
-        var publisher = Task.Run(async () =>
-        {
-            int i = 0;
-            while (!stop.IsCancellationRequested)
-            {
-                if (gap.IsSet) server.Publish(new[] { new SensorInfo("/service", "hw", "S", "Load", i++, "%") });
-                try { await Task.Delay(200, stop.Token); } catch (OperationCanceledException) { return; }
-            }
-        });
-        var pipe = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(1500), trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => pipe.HasData, 6000), "the service's feed never arrived");
+        int published = 0;
+        void Publish() => server.Publish(new[] { new SensorInfo("/service", "hw", "S", "Load", published++, "%") });
+        Publish();
+        var pipe = new PipeSensorClient(name, TimeSpan.FromMilliseconds(1500), TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => pipe.HasData, TestWait.GenerousMs), "the service's feed never arrived");
         int opens = 0;
+        var checks = new StepGate();
         using var hub = new SensorHub(pipe, () => { Interlocked.Increment(ref opens); return new SensorService(() => new[] { Device("local", "/local", 2f) }); },
-            NoDrives, TimeSpan.FromMilliseconds(100));
-        await Task.Delay(1500);
+            NoDrives, TimeSpan.FromMilliseconds(100), checks.Delay);
+        Assert.True(checks.WaitUntilWaiting(), "the hub never started checking");
+        checks.Step();                 // the first check: the feed is live
+        Assert.True(hub.FromService);
 
-        for (int g = 0; g < 3; g++)   // three gaps, each stale for about 0.6 s: less than the hub's 1 s between checks (after a resume, a slow update)
+        for (int g = 0; g < 3; g++)   // three gaps (after a resume, a slow update), each stale for one check only
         {
-            gap.Reset();
-            await Task.Delay(2100);
-            gap.Set();
-            await Task.Delay(1200);
+            clock.Advance(2100);       // the service's loop is late: no new snapshot for 2.1 s (stale time 1.5 s)
+            Assert.False(pipe.HasData, "the gap is not stale, so the test proves nothing");
+            checks.Step();             // one check sees the stale feed
+            Publish();                 // the next snapshot comes before the following check
+            Assert.True(await Eventually(() => pipe.Sequence == published && pipe.HasData, TestWait.GenerousMs), "the snapshot after the gap never arrived");
+            checks.Step();             // and that check sees it live again
         }
-        stop.Cancel();
-        await publisher;
 
         Assert.Equal(0, Volatile.Read(ref opens));   // before: LibreHardwareMonitor was opened in the user's process, then closed again
         Assert.True(hub.FromService);

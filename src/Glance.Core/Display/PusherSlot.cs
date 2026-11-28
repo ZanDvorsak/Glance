@@ -20,6 +20,12 @@ public sealed class PusherSlot
 
     public DisplayPowerPolicy Power { get; }
 
+    /// <summary>
+    /// How long a stop on the way out (a late open closing itself, the exit blank) waits for the loop: <see cref="DisplayPusher.QuickStopTimeout"/>.
+    /// Tests about ordering, not about this budget, set a generous one so a busy machine cannot turn "blanked" into "still closing".
+    /// </summary>
+    internal TimeSpan QuickStop { get; init; } = DisplayPusher.QuickStopTimeout;
+
     /// <summary>The running pusher, or null.</summary>
     public DisplayPusher? Current => Volatile.Read(ref _current);
 
@@ -48,7 +54,7 @@ public sealed class PusherSlot
             catch (Exception ex) { error = ex.Message; return false; }
             Volatile.Write(ref _current, p);
             // a power event does not wait behind this lock for long; if one came while the display opened, close it again
-            if (PowerReason is { } late) { Release(blank: true, DisplayPusher.QuickStopTimeout); error = late; return false; }
+            if (PowerReason is { } late) { Release(blank: true, QuickStop); error = late; return false; }
             error = null;
             return true;
         }
@@ -112,6 +118,6 @@ public sealed class PusherSlot
     public Task ReleaseOnExit(Glance.Core.Threading.SerialWork queue)
     {
         ArgumentNullException.ThrowIfNull(queue);
-        return queue.Run(() => Release(blank: true, DisplayPusher.QuickStopTimeout));
+        return queue.Run(() => Release(blank: true, QuickStop));
     }
 }

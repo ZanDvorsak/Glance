@@ -146,16 +146,20 @@ public class SensorFeedTests
     public async Task M8_new_snapshots_keep_the_feed_live()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        // the service's 1 s update loop, on a clock the test moves: each snapshot is checked right after it arrives and again a
+        // full second later, just before the next one (stale time 1.5 s). A busy machine can delay a step, never age a snapshot.
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(1500), trustedOwners: TestPipes.Own);
+        using var client = new PipeSensorClient(name, TimeSpan.FromMilliseconds(1500), TestPipes.Own, clock.Now);
         bool everStale = false, seen = false;
-        var until = Environment.TickCount64 + 4500;
-        int i = 0;
-        while (Environment.TickCount64 < until)
+        for (int i = 0; i < 5; i++)
         {
-            server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", i++, "%") });   // the service's 1 s update loop
-            for (int k = 0; k < 20; k++) { await Task.Delay(25); if (client.HasData) seen = true; else if (seen) everStale = true; }
+            server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", i, "%") });
+            Assert.True(await Eventually(() => client.Sequence == i + 1, TestWait.GenerousMs), $"snapshot {i + 1} never arrived");
+            if (client.HasData) seen = true; else everStale = true;   // just arrived
+            clock.Advance(1000);
+            if (!client.HasData) everStale = true;                    // a whole update interval later, just before the next snapshot
         }
         Assert.True(seen, "nothing arrived");
         Assert.False(everStale, "a feed that keeps changing was reported stale");
@@ -200,15 +204,18 @@ public class SensorFeedTests
     public async Task M8_the_hub_falls_back_to_its_own_sensors_when_the_service_feed_stalls()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        // the feed's age runs on a clock the test moves: live until the test says the service stalled, then stale for good
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/service", "hw", "S", "Load", 1f, "%") });   // and then nothing new
         var local = Device("local", ("/local", 2f));
-        var pipe = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(1500), trustedOwners: TestPipes.Own);
+        var pipe = new PipeSensorClient(name, TimeSpan.FromMilliseconds(1500), TestPipes.Own, clock.Now);
         using var hub = new SensorHub(pipe, () => new SensorService(() => new[] { local }), NoDrives, TimeSpan.FromMilliseconds(200));
 
-        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/service"), 6000), "the service's feed never arrived");
-        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/local"), 6000), "the hub kept showing the stalled service feed as live");
+        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/service"), TestWait.GenerousMs), "the service's feed never arrived");
+        clock.Advance(3000);   // the service's sensor loop hangs: no new snapshot for twice the stale time
+        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/local"), TestWait.GenerousMs), "the hub kept showing the stalled service feed as live");
         Assert.False(hub.FromService);
     }
 
