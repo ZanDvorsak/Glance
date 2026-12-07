@@ -201,7 +201,7 @@ public sealed class MainWindow : Window
             if (OperatingSystem.IsWindows()) _powerWatcher?.Dispose();
             _renderer.Dispose();
             Observe(_displayWork.Run(_hub.Dispose), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
-            _settings.Save();
+            _settings.SaveKeepingOutputs();   // the tray app may have changed Outputs meanwhile; this copy must not undo it
         };
         StartPowerWatcher();   // blank the display at shutdown, sign-out and sleep while the editor drives it
     }
@@ -959,7 +959,7 @@ public sealed class MainWindow : Window
         if (job.ChangedWhileSaving) { _commitTimer.Stop(); CommitNow(); }
         UpdateUndoButtons();
         _themePath = path; _settings.LastTheme = path;
-        var settingsSaved = _settings.Save();
+        var settingsSaved = _settings.SaveKeepingOutputs();
         _status.Text = "Saved " + path + (job.Moved ? " (undo history cleared: the theme now lives in a new folder)" : "")
                        + (job.ChangedWhileSaving ? "  Changes made while saving are not in the file yet; save again to keep them." : "")
                        + (settingsSaved ? "" : SettingsNotSavedNote());
@@ -1057,7 +1057,7 @@ public sealed class MainWindow : Window
                 });
                 SetTheme(res.Theme, themeFile);
                 _settings.LastTheme = themeFile;
-                var settingsSaved = _settings.Save();
+                var settingsSaved = _settings.SaveKeepingOutputs();
                 _status.Text = $"Imported {name} - saved to {folder}" + (settingsSaved ? "" : SettingsNotSavedNote());
             }
         }
@@ -1156,14 +1156,28 @@ public sealed class MainWindow : Window
 
     /// <summary>Asks the Service Control Manager and lists processes; the sensor hub is safe to read from any thread.</summary>
     [WorkerThread]
-    private SetupContext CurrentSetupContext() => new(_hub.FromService, _hub.Snapshot.Count, Glance.Core.Service.ServiceControl.Query(), RunnerClient.Probe() == TrayState.Answering);
+    private SetupContext CurrentSetupContext() => new(_hub.FromService, _hub.Snapshot.Count, Glance.Core.Service.ServiceControl.Query(), RunnerClient.Probe() == TrayState.Answering,
+        _settings.Outputs.LcdEnabled);
 
     private void OpenSetupCheck()
     {
         if (_setup is { IsVisible: true }) { _setup.Activate(); return; }
-        _setup = new SetupWindow(CurrentSetupContext, () => Dispatcher.UIThread.Post(async () => await new ServiceWindow().ShowDialog(this)));
+        _setup = new SetupWindow(CurrentSetupContext, () => Dispatcher.UIThread.Post(async () => await new ServiceWindow().ShowDialog(this)), SetLcdEnabledAsync);
         _setup.Closed += (_, _) => _setup = null;
         _setup.Show(this);
+    }
+
+    /// <summary>
+    /// "I don't have a Glance USB display" (and back): saves settings <c>Outputs.LcdEnabled</c> off the UI thread, keeping the
+    /// rest of the file; the tray app picks it up from its folder watcher and stops (or starts) looking for the display.
+    /// </summary>
+    private async Task<bool> SetLcdEnabledAsync(bool on)
+    {
+        bool saved = await Task.Run(() => AppSettings.Update(s => s.Outputs.LcdEnabled = on));
+        if (saved) _settings.Outputs.LcdEnabled = on;
+        _status.Text = !saved ? "Could not save the USB display setting." + SettingsNotSavedNote()
+            : on ? "USB display on: Glance looks for it again." : "No USB display: Glance shows your theme on-screen only.";
+        return saved;
     }
 
     /// <summary>On the very first run, open the setup check by itself if something required (the display) is not ready.</summary>
@@ -1173,7 +1187,7 @@ public sealed class MainWindow : Window
         await Task.Delay(2500);   // let sensors and the runner connection settle first
         var results = await Task.Run(() => SetupChecks.Run(CurrentSetupContext()));
         if (!SetupChecks.NeedsAttention(results)) return;
-        _settings.SetupCheckShown = true; _settings.Save();
+        _settings.SetupCheckShown = true; _settings.SaveKeepingOutputs();
         OpenSetupCheck();
     }
 

@@ -6,6 +6,7 @@ using System.Security.Principal;
 using System.Text;
 using Glance.Core.Control;
 using Glance.Core.Display;
+using Glance.Core.Outputs;
 using Glance.Core.Sensors;
 using Glance.Core.Service;
 using Glance.Core.Settings;
@@ -30,6 +31,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _statusItem = new("Starting...") { Enabled = false };
     private readonly ToolStripMenuItem _pauseItem = new("Pause display");
+    private readonly ToolStripMenuItem _usbItem = new("Use USB display");   // settings Outputs.LcdEnabled; off = on-screen only, USB never opened
     private readonly SensorHub _sensors;
     private readonly ToolStripMenuItem _serviceItem = new("Glance service: checking...") { Enabled = false };
     private volatile string _serviceText = "checking...";
@@ -82,12 +84,15 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _theme = ReadTheme(_settings.LastTheme);   // ui-thread-ok: start-up, before the message loop and the tray icon exist
 
         _pauseItem.Click += (_, _) => SetPaused(!_paused);
+        _usbItem.Checked = _settings.Outputs.LcdEnabled;
+        _usbItem.Click += (_, _) => SetLcdEnabled(!_usbItem.Checked);
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Glance") { Enabled = false });
         menu.Items.Add(_statusItem);
         menu.Items.Add(_serviceItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_pauseItem);
+        menu.Items.Add(_usbItem);
         // at once: NextPage/PrevPage are one Interlocked step, so neither the queue nor _gate (held for seconds by a stuck stop) is needed
         menu.Items.Add("Next page", null, (_, _) => Volatile.Read(ref _pusher)?.NextPage());
         menu.Items.Add("Previous page", null, (_, _) => Volatile.Read(ref _pusher)?.PrevPage());
@@ -167,6 +172,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             DisposePusher(blank: false);
         }
         NoteSettingsRead(read);
+        SyncUsbItem(settings.Outputs.LcdEnabled);   // the editor's setup check may have changed it
         SuperviseNow();   // already on the worker
     }
 
@@ -222,7 +228,14 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         {
             // checked before the dead-loop restart below: a dead pusher is never replaced while asleep or after a session end (M2)
             if (!_power.MayDrive) { PayOwedBlank(); DisposePusher(blank: true, DisplayPusher.QuickStopTimeout); SetStatus(_power.Ended ? "Display off: Windows is ending the session" : "Display off while Windows sleeps"); return; }
-            if (_paused) { DisposePusher(); SetStatus("Display paused"); return; }
+            // paused, or the USB display switched off (no-LCD mode): release it. Switched off, nothing below opens USB,
+            // so a PC without the display is never polled for it.
+            if (!OutputPlan.Decide(_settings, RuntimeFacts.From(_power, _paused)).RunUsb)
+            {
+                DisposePusher();   // blanks it, if one is open: a display that is off should not keep a stale picture
+                SetStatus(_settings.Outputs.LcdEnabled ? "Display paused" : UsbOffStatus);
+                return;
+            }
             if (_pusher is null)
             {
                 if (_closingPusher is { IsClosed: false })
@@ -266,7 +279,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     // ITrayDisplayOwner: TrayDisplayOpener (Core, tested) decides what to do with an opened display; these apply it here
     object ITrayDisplayOwner.Gate => _gate;
     DisplayPowerPolicy ITrayDisplayOwner.Power => _power;
-    bool ITrayDisplayOwner.Paused => _paused;
+    /// <summary>Paused, or the USB display switched off: either way a display that finishes opening is not wanted (it is blanked and closed).</summary>
+    bool ITrayDisplayOwner.Paused => _paused || !_settings.Outputs.LcdEnabled;
     bool ITrayDisplayOwner.HasPusher => _pusher is not null;
     void ITrayDisplayOwner.Adopt(DisplayPusher pusher)
     {
@@ -351,7 +365,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             closing.Stop(blank: true, TimeSpan.Zero);   // ui-thread-ok: a zero timeout never waits. Asks its loop to blank as well when it lets go (it may have been stopped without)
             Log("The display is still finishing its last transfer; its loop blanks it when it lets go");
         }
-        else if (DisplayConnector.TryBlank() is { } err) Log("Could not blank the display after a power event: " + err);
+        else if (_settings.Outputs.LcdEnabled && DisplayConnector.TryBlank() is { } err) Log("Could not blank the display after a power event: " + err);   // no USB at all in no-LCD mode
     }
 
     /// <summary>Supervisor tick: if Windows never sent the wake-up notice, do not stay dark for good.</summary>
@@ -415,6 +429,42 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private void ClearStaleSleep()
     {
         if (_power.Handle(PowerEvent.Resume) == PowerAction.Reopen) Log("Cleared a sleep state that Windows never ended");
+    }
+
+    private const string UsbOffStatus = "USB display off: on-screen only (tick Use USB display to use one)";
+
+    /// <summary>
+    /// Tray menu "Use USB display": saves settings <c>Outputs.LcdEnabled</c> off the UI thread (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>
+    /// keeps the rest of the file), then applies it at once. The folder watcher's reload follows and agrees.
+    /// </summary>
+    private void SetLcdEnabled(bool on)
+    {
+        _usbItem.Checked = on;
+        if (!_quitting) Observe(_work.Run(() => SetLcdEnabledNow(on)));
+    }
+
+    [WorkerThread]
+    private void SetLcdEnabledNow(bool on)
+    {
+        if (_quitting) return;
+        if (!AppSettings.Update(s => s.Outputs.LcdEnabled = on, Log))
+        {
+            Log("Could not save Use USB display; nothing changed");
+            bool current;
+            lock (_gate) current = _settings.Outputs.LcdEnabled;
+            SyncUsbItem(current);
+            return;
+        }
+        Log(on ? "USB display switched on from the tray menu" : "USB display switched off from the tray menu: on-screen only");
+        lock (_gate) _settings.Outputs.LcdEnabled = on;
+        SuperviseNow();   // already on the worker: closes (and blanks) the display, or opens it
+    }
+
+    /// <summary>From any thread: the menu checkbox shows the saved setting.</summary>
+    private void SyncUsbItem(bool on)
+    {
+        try { _ui.BeginInvoke(() => { if (!_quitting) _usbItem.Checked = on; }); }
+        catch (InvalidOperationException) { /* the UI is gone: exiting */ }
     }
 
     private void SetPaused(bool paused)

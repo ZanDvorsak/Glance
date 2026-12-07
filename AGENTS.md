@@ -145,6 +145,14 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   manifest); the installer only starts Windows tools while elevated. `StartupHookSupport` stays off for the service and the tray app.
 - **Settings and themes:** `%AppData%\Glance` (`settings.json`, `Themes\<name>\theme.json` + `assets\`), read only by that user's processes.
   On first use, the old `%AppData%\MiniLcd` folder is copied over (the app used to be called MiniLcd).
+- **Outputs** (`settings.json` `Outputs`, `Glance.Core.Outputs`, `docs/design/feature-on-screen-outputs.md`): `LcdEnabled` (default true),
+  `Widget { Enabled, Layer: Desktop|Normal|TopMost, ClickThrough, Placement { MonitorId, X, Y, Scale } }`, `Screen { Mode: Off|FullScreen|Window,
+  MonitorId, StartAtSignIn, WindowBounds }`. Placement is relative to a monitor (`\.\DISPLAY2`), not absolute. Unknown enum values read as
+  the default (`LenientEnumConverter`). `Outputs` is written only with `AppSettings.Update` (read-modify-write, worker thread); the editor
+  saves its long-lived copy with `SaveKeepingOutputs()` so it never undoes the tray's change.
+- **No-LCD mode** (`LcdEnabled=false`): the setup check's display row is Info, not a Zadig problem, and probes nothing; every display problem
+  offers "I don't have a Glance USB display". The tray decides with `OutputPlan.Decide(settings, RuntimeFacts.From(power, paused)).RunUsb`
+  and never opens USB when it is false; its menu has **Use USB display**. Paused releases only the USB display.
 
 ## The display (read `docs/PROTOCOL.md`)
 
@@ -183,6 +191,10 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **JSON compatibility matters:** users have saved themes. New `Widget`/`Theme` properties need sensible defaults, and enums serialize as strings.
 - **`ThemeRenderer`** draws one page to a Skia canvas; the same renderer serves the editor preview, the real display and the virtual display.
   It keeps per-instance caches (images, video processes, graph history), so create one per consumer and dispose it.
+- **On-screen outputs** (`Glance.Core.Outputs`, pure and tested): `MonitorMath` (placement <-> screen rects, gone monitor -> primary, clamped
+  to the work area), `FitPolicy` (uniform scale + centring), `OutputPlan` (which outputs run), and `FramePump` + `IFrameSink`: a hardware-free
+  render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`). The USB
+  `DisplayPusher` stays separate. The desktop widget (CR2) and screen display (CR3) will host pumps in the tray app.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
 - **`AidaImporter`** reads `.axlcd` (text, one item per line, BGR colour ints) and maps AIDA item codes to sensors. Pages become pages.
@@ -230,7 +242,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 ## Verifying changes
 
 ```powershell
-dotnet test src/Glance.Tests -c Release      # ~610 tests, about 15 seconds, no hardware or service needed
+dotnet test src/Glance.Tests -c Release      # ~1070 tests, about 20 seconds, no hardware or service needed
 ```
 
 - `src/Glance.Tests` (xUnit) covers the hardware-free logic: page rotation, setup diagnoses, `.glance` import safety, undo,
@@ -262,4 +274,5 @@ dotnet test src/Glance.Tests -c Release      # ~610 tests, about 15 seconds, no 
 - The service has never been installed and run on a real PC by an agent (that needs admin rights and a real install); see the manual
   test plan in `docs/design/runner-service.md`. Before anyone signs in the display stays dark (decision for the user: an admin-chosen
   boot theme would need rendering in SYSTEM again).
-- **TODO:** make the live display a widget, so people without the hardware can still see their screen (for example docked in the editor or a small always-on-top window). The virtual display window already renders the theme with live sensors, so reuse that renderer.
+- **In progress:** on-screen outputs for people without the hardware (`docs/design/feature-on-screen-outputs.md`). CR1 (settings, Core types,
+  `FramePump`, no-LCD mode) is done; CR2 (desktop widget in the tray) and CR3 (screen display, `VirtualDisplayWindow` on `FramePump`) are next.
