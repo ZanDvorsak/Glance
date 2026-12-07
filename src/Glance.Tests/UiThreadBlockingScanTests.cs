@@ -55,6 +55,7 @@ public class UiThreadBlockingScanTests
         new("sync-over-async", Both, @"\.Wait\(|\.Result\b(?!\s*\.)|\bGetResult\(", "blocks on a task (L3); a bounded wait that must stay needs a ui-thread-ok reason"),
         new("tray-exe-search", Editor, @"AppPaths\.Find\w*\(", "searches the disk for the tray app, in a development build also the build output (nit)"),
         new("tray-gate-lock", Tray, @"\block\s*\(\s*_gate\s*\)", "waits for the display check, which holds _gate for up to 18 s while a transfer is stuck (L2)"),
+        new("settings-update", Both, @"AppSettings\.Update\(", "reads settings.json (a locked file is retried for up to a second) and rewrites it"),
     };
 
 

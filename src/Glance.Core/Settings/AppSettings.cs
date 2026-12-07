@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Glance.Core.Outputs;
 using Glance.Core.Storage;
 
 namespace Glance.Core.Settings;
@@ -11,6 +12,10 @@ public sealed class AppSettings
     public bool PinDisplayToPage { get; set; }
     /// <summary>The setup check opens by itself the first time something required is missing; this remembers that it did.</summary>
     public bool SetupCheckShown { get; set; }
+
+    private OutputSettings _outputs = new();
+    /// <summary>Where the theme is shown (USB display, desktop widget, screen display). Missing or null in the file: the USB display only.</summary>
+    public OutputSettings Outputs { get => _outputs; set => _outputs = value ?? new(); }
 
     /// <summary>%AppData%\Glance. The first time it is needed, settings and themes from the app's earlier name (%AppData%\MiniLcd) are copied over.</summary>
     public static string Folder { get; } = ResolveFolder();
@@ -223,6 +228,53 @@ public sealed class AppSettings
             log?.Invoke($"Settings not saved to {path}: {ex.Message}");
             return false;
         }
+    }
+
+    // ---- outputs: written by both the tray app and the editor -------------------------------------------------------
+
+    /// <summary>Changes %AppData%\Glance\settings.json as it is on disk now (see <see cref="Update(string, Action{AppSettings}, Action{string}?)"/>).</summary>
+    [Threading.WorkerThread]
+    public static bool Update(Action<AppSettings> change, Action<string>? log = null)
+    {
+        try { Directory.CreateDirectory(Folder); }
+        catch (Exception ex) { (log ?? DefaultLog)($"Settings not saved: {ex.Message}"); return false; }
+        return Update(FilePath, change, log ?? DefaultLog);
+    }
+
+    /// <summary>
+    /// Reads the file as it is now, applies <paramref name="change"/> and saves it, so a change made by one program (the tray
+    /// app's "Use USB display") does not throw away what another one saved. False, and nothing written, when the file exists
+    /// but could not be read (it is never replaced by the defaults) or the save failed. Reads and writes files: not on a UI thread.
+    /// </summary>
+    [Threading.WorkerThread]
+    public static bool Update(string path, Action<AppSettings> change, Action<string>? log = null)
+    {
+        var read = Read(path, log);
+        if (read.State == SettingsFileState.Unreadable) return false;
+        change(read.Settings);
+        return read.Settings.TrySave(path, log);
+    }
+
+    /// <summary>Like <see cref="Save()"/>, but keeps the <see cref="Outputs"/> that are on disk (see <see cref="SaveKeepingOutputs(string, Action{string}?)"/>).</summary>
+    public bool SaveKeepingOutputs()
+    {
+        try { Directory.CreateDirectory(Folder); }
+        catch (Exception ex) { DefaultLog($"Settings not saved: {ex.Message}"); return false; }
+        return SaveKeepingOutputs(FilePath, DefaultLog);
+    }
+
+    /// <summary>
+    /// Saves these settings, except that <see cref="Outputs"/> is taken from the file when it holds readable settings. For a
+    /// program that keeps its settings open for a long time (the editor): <see cref="Outputs"/> is only ever changed with
+    /// <see cref="Update(string, Action{AppSettings}, Action{string}?)"/>, so an old copy must not overwrite what the tray app
+    /// saved meanwhile. The settings in memory get the file's outputs too.
+    /// </summary>
+    public bool SaveKeepingOutputs(string path, Action<string>? log = null)
+    {
+        if (_standIn) return TrySave(path, log);   // refuses, and says why
+        var onDisk = Read(path, log);
+        if (onDisk.State == SettingsFileState.Loaded) Outputs = onDisk.Settings.Outputs;
+        return TrySave(path, log);
     }
 
     /// <summary>
