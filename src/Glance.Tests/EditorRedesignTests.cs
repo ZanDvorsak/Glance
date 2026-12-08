@@ -379,3 +379,41 @@ public class PageBackgroundTests
     public void See_through_means_any_alpha_below_full(string colour, bool seeThrough) =>
         Assert.Equal(seeThrough, Glance.Core.Themes.Backgrounds.IsSeeThrough(colour));
 }
+
+/// <summary>Review M1 (named colours): themes saved by older editors hold names such as "White" or "Transparent".</summary>
+public class NamedBackgroundTests
+{
+    [Theory]
+    [InlineData("White", true)]
+    [InlineData("white", true)]
+    [InlineData("Black", false)]
+    [InlineData("Transparent", false)]   // see-through: drawn over black
+    public void A_named_background_is_told_light_or_dark(string bg, bool light) =>
+        Assert.Equal(light, Glance.Core.Themes.Widget.IsLightBackground(bg));
+
+    [Fact]
+    public void New_text_on_a_page_saved_as_White_is_black()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "White" };
+        Assert.Equal("#FF000000", Glance.Core.Themes.Widget.CreateFor(t.ActivePage, t, Glance.Core.Themes.WidgetKind.Text).Color);
+    }
+
+    [Fact]
+    public void No_background_on_White_and_back_gives_white()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "White" };
+        t.NoBackground = true;
+        Assert.Equal("#00FFFFFF", t.BackgroundColor);
+        t.NoBackground = false;
+        Assert.Equal("#FFFFFFFF", t.BackgroundColor);
+    }
+
+    [Fact]
+    public void A_background_saved_as_Transparent_shows_No_background_ticked_and_see_through()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "Transparent" };
+        Assert.True(t.NoBackground);
+        Assert.True(Glance.Core.Themes.Backgrounds.IsSeeThrough("Transparent"));
+        Assert.False(Glance.Core.Themes.Backgrounds.IsSeeThrough("White"));
+    }
+}

@@ -1,6 +1,6 @@
 # Editor redesign
 
-Screenshots: `docs/design/editor-redesign/` (`before-main.png`, `after-*.png`). They were captured with PrintWindow from the Release build.
+Screenshots: `docs/design/editor-redesign/after-*.png`, captured with PrintWindow from the Release build. No "before" shot is committed: the one taken showed the owner's own theme artwork; the old editor is `main` before this merge.
 Start the editor with `--dark` or `--light` to force a theme.
 
 ## Layout

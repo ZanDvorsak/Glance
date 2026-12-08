@@ -29,11 +29,11 @@ public static class Backgrounds
         return c.A == 0 ? c.WithAlpha(255).ToString() : c.ToString();
     }
 
-    private static bool TryParse(string? colour, out Argb c)
+    /// <summary>Reads theme colour text the way the renderer does (<see cref="ColorText"/>: hex or a colour name such as
+    /// "White" or "Transparent", which older editor builds saved).</summary>
+    internal static bool TryParse(string? colour, out Argb c)
     {
-        try { c = Argb.Parse(colour ?? ""); return true; }
-        catch (FormatException) { }
-        catch (OverflowException) { }
+        if (ColorText.TryParse(colour, out var s)) { c = new Argb(s.Alpha, s.Red, s.Green, s.Blue); return true; }
         c = default;
         return false;
     }

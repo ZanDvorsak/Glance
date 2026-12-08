@@ -107,14 +107,11 @@ public partial class Widget : ObservableObject
         return w;
     }
 
-    /// <summary>True when black text reads better than white on this colour (#RRGGBB or #AARRGGBB). A mostly see-through colour
+    /// <summary>True when black text reads better than white on this colour (hex or a colour name). A mostly see-through colour
     /// counts as dark (it is drawn over black), and so does one that cannot be read.</summary>
     public static bool IsLightBackground(string? colour)
     {
-        Glance.Core.Appearance.Argb c;
-        try { c = Glance.Core.Appearance.Argb.Parse(colour ?? ""); }
-        catch (FormatException) { return false; }
-        catch (OverflowException) { return false; }
+        if (!Backgrounds.TryParse(colour, out var c)) return false;   // hex or a colour name, as the renderer reads it
         if (c.A < 0x80) return false;
         var l = c.Luminance;
         return (l + 0.05) / 0.05 > 1.05 / (l + 0.05);   // contrast with black against contrast with white
