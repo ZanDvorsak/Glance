@@ -4,7 +4,10 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Glance.App.Ui;
+using Glance.Core.Outputs;
 using Glance.Core.Setup;
+using Glance.Core.Threading;
 
 namespace Glance.App.Views;
 
@@ -15,8 +18,8 @@ public sealed class SetupWindow : Window
     private readonly Action _openService;
     private readonly Func<bool, Task<bool>> _setLcdEnabled;
     private readonly StackPanel _rows = new() { Spacing = 8 };
-    private readonly TextBlock _summary = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.85, IsVisible = false };
+    private readonly TextBlock _summary = Kit.Text("", "subtitle");
+    private readonly TextBlock _message = Kit.Text("", "secondary");
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private bool _busyChecking, _installing;
 
@@ -28,22 +31,21 @@ public sealed class SetupWindow : Window
         Width = 720; Height = 640; MinWidth = 520; MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var title = new TextBlock { Text = "Setup check", FontSize = 20, FontWeight = FontWeight.Bold };
-        var sub = new TextBlock
-        {
-            Text = "What Glance needs on this PC. This page updates by itself, so you can plug in the display or install a driver and watch it turn green.",
-            Opacity = 0.65, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 12),
-        };
-        var recheck = new Button { Content = "Check again" };
-        recheck.Click += async (_, _) => await RefreshAsync();
-        var close = new Button { Content = "Close" };
-        close.Click += (_, _) => Close();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0), Children = { recheck, close } };
+        _summary.TextWrapping = TextWrapping.Wrap;
+        _message.TextWrapping = TextWrapping.Wrap;
+        _message.IsVisible = false;
+        var title = Kit.Text("Setup check", "title");
+        var sub = Kit.Text("What Glance needs on this PC. This page updates by itself, so you can plug in the display or install a driver and watch it turn green.", "hint");
+        sub.Margin = new Thickness(0, Tokens.S1, 0, Tokens.S4);
+        var recheck = Kit.Button("Check again", () => TaskObserver.Observe(RefreshAsync(), ex => Say("Could not run the checks: " + ex.Message)));
+        var close = Kit.Button("Close", Close);
+        var buttons = Kit.DialogButtons(recheck, close);
+        buttons.Margin = new Thickness(0, Tokens.S3, 0, 0);
 
         var scroll = new ScrollViewer { Content = _rows, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        var dock = new DockPanel { Margin = new Thickness(22) };
+        var dock = new DockPanel { Margin = new Thickness(Tokens.S5) };
         DockPanel.SetDock(title, Dock.Top); DockPanel.SetDock(sub, Dock.Top); DockPanel.SetDock(_summary, Dock.Top); DockPanel.SetDock(_message, Dock.Bottom); DockPanel.SetDock(buttons, Dock.Bottom);
-        _summary.Margin = new Thickness(0, 0, 0, 12); _message.Margin = new Thickness(0, 10, 0, 0);
+        _summary.Margin = new Thickness(0, 0, 0, Tokens.S3); _message.Margin = new Thickness(0, Tokens.S3, 0, 0);
         dock.Children.Add(title); dock.Children.Add(sub); dock.Children.Add(_summary); dock.Children.Add(buttons); dock.Children.Add(_message); dock.Children.Add(scroll);
         Content = dock;
 
@@ -73,7 +75,6 @@ public sealed class SetupWindow : Window
         _summary.Text = problems > 0 ? $"{problems} thing{(problems == 1 ? "" : "s")} must be fixed before Glance can draw on the display."
                       : warnings > 0 ? $"Glance can run. {warnings} thing{(warnings == 1 ? "" : "s")} would improve it."
                       : "Everything Glance needs is in place.";
-        _summary.Foreground = new SolidColorBrush(Color.Parse(problems > 0 ? "#FF6B6B" : warnings > 0 ? "#FF9F43" : "#34D399"));
 
         _rows.Children.Clear();
         foreach (var r in results) _rows.Children.Add(Row(r));
@@ -81,15 +82,18 @@ public sealed class SetupWindow : Window
 
     private Control Row(CheckResult r)
     {
-        var color = r.Status switch { CheckStatus.Ok => "#34D399", CheckStatus.Warning => "#FF9F43", CheckStatus.Problem => "#FF6B6B", _ => "#6B7280" };
-        var dot = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Color.Parse(color)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 12, 0) };
+        var dot = Kit.Dot(10);
+        Kit.SetTone(dot, r.Status switch { CheckStatus.Ok => OutputTone.On, CheckStatus.Warning => OutputTone.Waiting, CheckStatus.Problem => OutputTone.Problem, _ => OutputTone.Off });
+        dot.VerticalAlignment = VerticalAlignment.Top;
+        dot.Margin = new Thickness(0, 5, Tokens.S3, 0);
+        ToolTip.SetTip(dot, r.Status switch { CheckStatus.Ok => "Ready", CheckStatus.Warning => "Would help", CheckStatus.Problem => "Needs fixing", _ => "For information" });
         var text = new StackPanel
         {
             Spacing = 3,
             Children =
             {
-                new TextBlock { Text = r.Title, FontWeight = FontWeight.SemiBold },
-                new TextBlock { Text = r.Detail, FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap },
+                Kit.Text(r.Title, "section"),
+                Kit.Text(r.Detail, "caption"),
             },
         };
 
@@ -97,14 +101,13 @@ public sealed class SetupWindow : Window
         grid.Children.Add(dot);
         Grid.SetColumn(text, 1); grid.Children.Add(text);
 
-        var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        var actions = new StackPanel { Spacing = Tokens.S2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Tokens.S3, 0, 0, 0) };
         if (FixButton(r) is { } fix) actions.Children.Add(fix);
         if (r.AltFix != FixKind.None && r.AltFixLabel is { } altLabel) actions.Children.Add(LcdChoiceButton(altLabel, r.AltFix));
         if (actions.Children.Count > 0) { Grid.SetColumn(actions, 2); grid.Children.Add(actions); }
 
-        var card = new Border { Child = grid };
-        card.Classes.Add("card");
-        return card;
+        ((TextBlock)text.Children[1]).TextWrapping = TextWrapping.Wrap;
+        return Kit.Surface(grid, Tokens.S3);
     }
 
     private Button? FixButton(CheckResult r)

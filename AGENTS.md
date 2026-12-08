@@ -35,8 +35,8 @@ Read this first, then `README.md` (user-facing) and `docs/PROTOCOL.md` (the disp
 
 Key files: `Core/Themes/{Theme,ThemePage,Widget,ThemeRenderer,ThemePackage}.cs`, `Core/Display/DisplayPusher.cs`,
 `Core/Usb/Ax206Display.cs`, `Core/Presets/{WidgetPresets,ThemeTemplates}.cs`, `Core/Import/AidaImporter.cs`,
-`Core/Setup/SetupChecks.cs`, `App/MainWindow.cs` (large, the editor's brain), `App/Views/PropertiesPanel.cs`,
-`Runner/RunnerContext.cs`, `Runner/Outputs/{OutputHost,WidgetForm,ScreenForm,NativeWin}.cs` (desktop widget, screen display), `App/Views/{OutputsWindow,VirtualDisplayWindow}.cs`, `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
+`Core/Setup/SetupChecks.cs`, `App/MainWindow.cs` (large, the editor's brain; its layout is in `MainWindow.Layout.cs`), `App/Views/PropertiesPanel.cs`,
+`Runner/RunnerContext.cs`, `Runner/Outputs/{OutputHost,WidgetForm,ScreenForm,NativeWin}.cs` (desktop widget, screen display), `App/Views/{ShowOnBar,VirtualDisplayWindow}.cs`, `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
 `Service/NativeService.cs`.
 
 ## Build, run, package (PowerShell on Windows)
@@ -54,7 +54,8 @@ dotnet build Glance.sln -c Release
 - Package: `.\build\publish.ps1` (self-contained, ~215 MB folder in `dist\Glance`, ~90 MB zip; `-FrameworkDependent` is small).
   Installer: `.\build\make-installer.ps1` (needs Inno Setup 6). `dist/` is git-ignored.
 - Version lives in `src/Directory.Build.props` only.
-- Handy start options for the editor: `--setup`, `--new`, `--gallery` open those windows immediately.
+- Handy start options for the editor: `--setup`, `--new`, `--gallery` open those windows immediately. `--dark` or `--light` force the theme
+  (for screenshots; it follows Windows otherwise).
 
 ### Things that break builds
 - **A running tray app or editor locks its own output files**: exit it first (the tray app answers `EXIT` on its control pipe).
@@ -112,7 +113,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **Tray control pipe commands** (one line each, reply `OK ...`): `STATUS`, `RELOAD`, `PAUSE`, `RESUME`, `EXIT`, `NEXT`, `PREV`, `PAGE <n>`
   (0 releases), `BRIGHTNESS <0-7>`, `LIVE <base64 folder> <base64 theme json>` (show the editor's unsaved theme; `-` for no folder),
   `LIVE_CLEAR`, `LIVE_KEEP` (heartbeat; `ERR no live theme` asks the editor to send pin, brightness and theme again;
-  `ERR live taken` means another editor took over: stop, do not fight). Build and parse them only with
+  `ERR live taken` means another editor took over: stop, do not fight). `STATUS` ends in `| no display`, `| paused` or `| page n/m, ...`. `WIDGET_MOVE` (lift the desktop widget so it can be
+  dragged; `ERR widget off` when its window is not shown) and `WIDGET_RESET` (put it back at its default place), sent by the editor's Show on flyout. Build and parse them only with
   `Glance.Core.Control.ControlCommand` (shared by both sides and tested). The server side is `TrayControlServer` + `TrayLiveHost` (Core).
   The **live theme is leased** (`TrayLiveState`, review M5): it ends, with the page pin, on `LIVE_CLEAR` from its own connection,
   when that connection closes, or 5 s (monotonic, sleep not counted, renewed on resume) without a command on it. A page pin also
@@ -160,12 +162,12 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   driven by `WidgetController` (Core, tested): size = theme pixels x `Scale` in physical pixels; only on/off creates or closes the window;
   a drag saves a monitor-relative place (500 ms later, `_settingsWork`) that stays "pending" so an older plan cannot pull it back.
   Layers: `Desktop` = documented `SetWindowPos(HWND_BOTTOM)` + `WS_EX_NOACTIVATE`, raises vetoed in `WM_WINDOWPOSCHANGING`, re-asserted every 2 s
-  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Click-through =
-  `WS_EX_LAYERED|TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
+  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Always a layered window with per-pixel alpha
+  (`UpdateLayeredWindow`), so a theme with "No background" (background alpha 0, `Backgrounds`, Core) shows the desktop; click-through adds `WS_EX_TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
   UI thread (start, 2 s tick, reloads, settings writes, power events, display changes) and never waits for `_gate`. The tray's folder watcher
   goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
   its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before
-  it disposes the sensors. The editor's status bar button "Widget & screen" (`OutputsWindow`) writes `Outputs.Widget`/`Outputs.Screen` and sends
+  it disposes the sensors. The editor's "Show on" flyouts (`ShowOnBar`, saves through `OutputSaveQueue`: start the tray if needed, then save, in order) write `Outputs.Widget`/`Outputs.Screen`/`LcdEnabled` and send
   nothing (the watcher applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`
   and `VirtualDisplayWindow.cs`.
 - **Screen display** (CR3): `OutputHost` also hosts 0..1 `ScreenForm` (own `FramePump`, same theme), driven by `ScreenController` (Core, tested).
@@ -246,6 +248,10 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 
 - .NET 8, C# with nullable enabled, root namespace `Glance.*`. UI is built in code; the property editor is **reflection based**:
   `PropertiesPanel` rows refer to `Widget` property names, so keep names and `PropertyChanged` names in sync.
+- **Editor look** (`docs/design/editor-redesign.md`): colours, type and radii are tokens in `App.axaml` (`Glance.*` brushes, dark and light);
+  spacing, glyphs and small builders are in `App/Ui/Kit.cs` (`Tokens`, `Glyphs`, `Kit`). Use them instead of hex colours or font sizes in code.
+  The accent follows Windows (`AccentPalette`, Core). Sentence case; no all-caps labels, middle dots, letter badges or monospace labels.
+  UI states that need logic go in Core and get tests (`ShowOnStatus`, `ScreenSizes`, `RecentThemes`).
 - **Avalonia 12:** `ColorPicker` is a separate package and needs the explicit `StyleInclude` in `App.axaml`. Never set `Foreground = null`
   (it makes text invisible). `Window.Theme` clashes with our `Theme` type, so the editor aliases it (`AppTheme`).
 - Skia text and `SKPaint` etc. are `IDisposable`; use `using`. Frame buffers are BGRA premultiplied and converted per frame.

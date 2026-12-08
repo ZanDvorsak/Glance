@@ -5,14 +5,14 @@ using System.Text;
 namespace Glance.Core.Control;
 
 /// <summary>The commands the runner accepts on its control pipe.</summary>
-public enum ControlVerb { Status, Reload, Pause, Resume, Exit, Next, Prev, Page, Brightness, Live, LiveClear, LiveKeep }
+public enum ControlVerb { Status, Reload, Pause, Resume, Exit, Next, Prev, Page, Brightness, Live, LiveClear, LiveKeep, WidgetMove, WidgetReset }
 
 /// <summary>
 /// One command on the runner's control pipe (<c>Glance.Runner.Control</c>, one line per command).
 /// The editor builds commands with the factory methods and <see cref="Encode"/>; the runner reads them with <see cref="TryParse"/>.
 /// <para>
 /// Wire format: <c>STATUS</c>, <c>RELOAD</c>, <c>PAUSE</c>, <c>RESUME</c>, <c>EXIT</c>, <c>NEXT</c>, <c>PREV</c>, <c>LIVE_CLEAR</c>,
-/// <c>LIVE_KEEP</c>, <c>PAGE &lt;n&gt;</c> (1-based, 0 releases the pin), <c>BRIGHTNESS &lt;0-7&gt;</c> and
+/// <c>LIVE_KEEP</c>, <c>WIDGET_MOVE</c>, <c>WIDGET_RESET</c>, <c>PAGE &lt;n&gt;</c> (1-based, 0 releases the pin), <c>BRIGHTNESS &lt;0-7&gt;</c> and
 /// <c>LIVE &lt;base64 UTF-8 folder&gt; &lt;base64 UTF-8 theme json&gt;</c>. A theme without a folder is sent with
 /// <see cref="NoFolder"/> in place of the folder; base64 never contains that character, so it cannot clash with a real folder.
 /// Older editors sent an empty folder field (two spaces in a row); that is still understood.
@@ -28,7 +28,7 @@ public sealed record ControlCommand
         (ControlVerb.Status, "STATUS"), (ControlVerb.Reload, "RELOAD"), (ControlVerb.Pause, "PAUSE"), (ControlVerb.Resume, "RESUME"),
         (ControlVerb.Exit, "EXIT"), (ControlVerb.Next, "NEXT"), (ControlVerb.Prev, "PREV"), (ControlVerb.Page, "PAGE"),
         (ControlVerb.Brightness, "BRIGHTNESS"), (ControlVerb.Live, "LIVE"), (ControlVerb.LiveClear, "LIVE_CLEAR"),
-        (ControlVerb.LiveKeep, "LIVE_KEEP"),
+        (ControlVerb.LiveKeep, "LIVE_KEEP"), (ControlVerb.WidgetMove, "WIDGET_MOVE"), (ControlVerb.WidgetReset, "WIDGET_RESET"),
     };
 
     private ControlCommand(ControlVerb verb) { Verb = verb; }
@@ -52,6 +52,18 @@ public sealed record ControlCommand
     public static ControlCommand Next { get; } = new(ControlVerb.Next);
     public static ControlCommand Prev { get; } = new(ControlVerb.Prev);
     public static ControlCommand LiveClear { get; } = new(ControlVerb.LiveClear);
+
+    /// <summary>
+    /// "Move widget" from the editor: the tray lifts the desktop widget and lets it be dragged until the drag ends (also with
+    /// click-through on). The tray answers <see cref="WidgetOffReply"/> when the widget is not shown.
+    /// </summary>
+    public static ControlCommand WidgetMove { get; } = new(ControlVerb.WidgetMove);
+
+    /// <summary>"Reset position" from the editor: the tray puts the desktop widget in the middle of the main monitor and saves that place.</summary>
+    public static ControlCommand WidgetReset { get; } = new(ControlVerb.WidgetReset);
+
+    /// <summary>The tray's reply to <see cref="WidgetMove"/> when the widget is not shown.</summary>
+    public const string WidgetOffReply = "ERR widget off";
 
     /// <summary>
     /// Heartbeat for the live theme (review M5): "the editor is still here, keep showing its edits". The tray answers <c>OK</c>,

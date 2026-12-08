@@ -92,6 +92,31 @@ public partial class Widget : ObservableObject
         return c;
     }
 
+    /// <summary>
+    /// A new widget for <paramref name="page"/>: like <see cref="Create"/>, but text, sensor values, clocks and a gauge's value are
+    /// black on a light page background (white stays the default on dark ones), and tracks and grids are darkened to match.
+    /// </summary>
+    public static Widget CreateFor(ThemePage page, Theme theme, WidgetKind kind, double x = 20, double y = 20)
+    {
+        var w = Create(kind, x, y);
+        var bg = string.IsNullOrWhiteSpace(page.BackgroundColor) ? theme.BackgroundColor : page.BackgroundColor!;   // as ThemeRenderer draws it
+        if (!IsLightBackground(bg)) return w;
+        if (kind is WidgetKind.Text or WidgetKind.Sensor or WidgetKind.Clock) w.Color = "#FF000000";
+        if (kind == WidgetKind.Gauge) w.TextColor = "#FF000000";
+        if (kind is WidgetKind.Bar or WidgetKind.Gauge or WidgetKind.Graph) w.BackColor = "#33000000";
+        return w;
+    }
+
+    /// <summary>True when black text reads better than white on this colour (hex or a colour name). A mostly see-through colour
+    /// counts as dark (it is drawn over black), and so does one that cannot be read.</summary>
+    public static bool IsLightBackground(string? colour)
+    {
+        if (!Backgrounds.TryParse(colour, out var c)) return false;   // hex or a colour name, as the renderer reads it
+        if (c.A < 0x80) return false;
+        var l = c.Luminance;
+        return (l + 0.05) / 0.05 > 1.05 / (l + 0.05);   // contrast with black against contrast with white
+    }
+
     public static Widget Create(WidgetKind kind, double x = 20, double y = 20) => kind switch
     {
         WidgetKind.Text => new Widget { Kind = kind, Name = "Text", X = x, Y = y, Text = "Label", FontSize = 18 },

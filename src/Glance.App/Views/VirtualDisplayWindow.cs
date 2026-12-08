@@ -32,7 +32,7 @@ public sealed unsafe class VirtualDisplayWindow : Window, IFrameSink
     public VirtualDisplayWindow(Func<AppTheme> theme, ISensorSource sensors, Func<long> themeVersion)
     {
         _theme = theme;
-        Title = "Virtual display";
+        Title = "Preview";
         Width = 960; Height = 640; MinWidth = 320; MinHeight = 200;
         Background = Brushes.Black;
         RenderOptions.SetBitmapInterpolationMode(_image, BitmapInterpolationMode.None);   // 1:1, never smoothed
@@ -136,7 +136,7 @@ public sealed unsafe class VirtualDisplayWindow : Window, IFrameSink
 
         var theme = _theme();
         int count = theme.Pages.Count, page = Math.Min(Pump.CurrentPageIndex, Math.Max(0, count - 1));
-        var pages = count > 1 ? $"  ·  page {page + 1}/{count} ({theme.Pages[page].Name})" : "";
-        Title = $"Virtual display  ·  {theme.Name}  ·  {theme.Width} × {theme.Height}{pages}  ·  Space = next page, F11 = full screen";
+        var pages = count > 1 ? $", page {page + 1} of {count} ({theme.Pages[page].Name})" : "";
+        Title = $"Preview: {theme.Name}{pages}. Space: next page, F11: full screen";
     }
 }

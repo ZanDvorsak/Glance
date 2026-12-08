@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Glance.App.Ui;
 using Glance.Core.Presets;
 using Glance.Core.Sensors;
 using Glance.Core.Themes;
@@ -32,7 +33,7 @@ public sealed class GalleryWindow : Window
     public GalleryWindow(ISensorSource sensors, Action<WidgetPreset, PresetOptions> onAdd)
     {
         _sensors = sensors; _onAdd = onAdd;
-        Title = "Widget gallery";
+        Title = "More widgets";
         Width = 1040; Height = 740; MinWidth = 700; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
@@ -40,20 +41,21 @@ public sealed class GalleryWindow : Window
         BuildCategoryChips();
         _panelStyle.SelectionChanged += (_, _) => Rebuild();
 
-        var title = new TextBlock { Text = "Widget gallery", FontSize = 20, FontWeight = FontWeight.Bold };
-        var subtitle = new TextBlock { Text = "Ready-made widgets wired to this PC's sensors. Add as many as you like, then fine-tune them in the editor.", Opacity = 0.65, FontSize = 12, Margin = new Thickness(0, 2, 0, 12) };
+        var title = Kit.Text("More widgets", "title");
+        var subtitle = Kit.Text("Ready-made widgets wired to this PC's sensors. Add as many as you like, then fine-tune them in the editor.", "hint");
+        subtitle.Margin = new Thickness(0, Tokens.S1, 0, Tokens.S4);
 
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new Thickness(0, 0, 0, 10) };
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.S5, Margin = new Thickness(0, 0, 0, Tokens.S3) };
         options.Children.Add(Labeled("Accent", _accentPanel));
         options.Children.Add(Labeled("Card style", _panelStyle));
         var cats = Labeled("Show", _categoryPanel);
 
         var scroll = new ScrollViewer { Content = _cards, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
-        var dock = new DockPanel { Margin = new Thickness(20) };
+        var dock = new DockPanel { Margin = new Thickness(Tokens.S5) };
         DockPanel.SetDock(title, Dock.Top); DockPanel.SetDock(subtitle, Dock.Top); DockPanel.SetDock(options, Dock.Top); DockPanel.SetDock(cats, Dock.Top);
         dock.Children.Add(title); dock.Children.Add(subtitle); dock.Children.Add(options); dock.Children.Add(cats);
-        cats.Margin = new Thickness(0, 0, 0, 10);
+        cats.Margin = new Thickness(0, 0, 0, Tokens.S4);
         dock.Children.Add(scroll);
         Content = dock;
 
@@ -62,8 +64,9 @@ public sealed class GalleryWindow : Window
 
     private static Control Labeled(string label, Control c)
     {
-        var cap = new TextBlock { Text = label.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-        cap.Classes.Add("caption");
+        var cap = Kit.Text(label, "secondary");
+        cap.VerticalAlignment = VerticalAlignment.Center;
+        cap.Margin = new Thickness(0, 0, Tokens.S3, 0);
         return new StackPanel { Orientation = Orientation.Horizontal, Children = { cap, c } };
     }
 
@@ -77,8 +80,10 @@ public sealed class GalleryWindow : Window
             var chip = new Button
             {
                 Width = 26, Height = 26, Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(13),
-                Background = new SolidColorBrush(color), BorderBrush = selected ? Brushes.White : Brushes.Transparent, BorderThickness = new Thickness(2),
+                Background = new SolidColorBrush(color), BorderThickness = new Thickness(2),
             };
+            if (selected) chip.Res(Button.BorderBrushProperty, "Glance.Text1"); else chip.BorderBrush = Brushes.Transparent;
+            Avalonia.Automation.AutomationProperties.SetName(chip, name + (selected ? ", chosen" : ""));
             ToolTip.SetTip(chip, name);
             chip.Click += (_, _) => { _accent = argb; BuildAccentChips(); Rebuild(); };
             _accentPanel.Children.Add(chip);
@@ -91,7 +96,8 @@ public sealed class GalleryWindow : Window
         var all = new List<ToggleButton>();
         ToggleButton Chip(string text, string? value)
         {
-            var chip = new ToggleButton { Content = text, IsChecked = _category == value, FontSize = 12, Padding = new Thickness(11, 4), Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(999), MinHeight = 0 };
+            var chip = new ToggleButton { Content = text, IsChecked = _category == value, Margin = new Thickness(0, 0, Tokens.S1, 0) };
+            chip.Classes.Add("chip");
             chip.Click += (_, _) => { foreach (var c in all) c.IsChecked = ReferenceEquals(c, chip); _category = value; Rebuild(); };
             all.Add(chip); _categoryPanel.Children.Add(chip);
             return chip;
@@ -118,37 +124,40 @@ public sealed class GalleryWindow : Window
     {
         // shown at real size, but scaled down (never up) when a widget is wider than the card
         var image = new Image { Source = Thumbnail(result, renderer), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center };
-        var stage = new Border
-        {
-            Child = image, Height = 190, CornerRadius = new CornerRadius(10), Padding = new Thickness(10), ClipToBounds = true,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.Parse("#5B3A1E"), 0), new GradientStop(Color.Parse("#1D2A4F"), 1) },
-            },
-        };
-        var name = new TextBlock { Text = preset.Name, FontWeight = FontWeight.SemiBold, Margin = new Thickness(2, 10, 0, 2) };
-        var desc = new TextBlock { Text = preset.Description, Opacity = 0.65, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 8) };
-        var add = new Button { Content = "Add to screen", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Background = new SolidColorBrush(Color.Parse("#4F8CFF")), Foreground = Brushes.White };
+        // shown on a plain dark screen, the way the widgets look on a display
+        var stage = new Border { Child = image, Height = 190, CornerRadius = new CornerRadius(Tokens.RadiusControl), Padding = new Thickness(Tokens.S3), ClipToBounds = true };
+        stage.Res(Border.BackgroundProperty, "Glance.Bezel");
+        var name = Kit.Text(preset.Name, "section");
+        name.Margin = new Thickness(0, Tokens.S3, 0, 2);
+        var desc = Kit.Text(preset.Description, "hint");
+        desc.Margin = new Thickness(0, 0, 0, Tokens.S3);
+        var add = Kit.Button("Add to screen", () => { }, Glyphs.Add, accent: true);
+        add.HorizontalAlignment = HorizontalAlignment.Stretch;
+        add.HorizontalContentAlignment = HorizontalAlignment.Center;
+        Avalonia.Automation.AutomationProperties.SetName(add, "Add " + preset.Name);
         add.Click += async (_, _) =>
         {
             _onAdd(preset, options);
-            add.Content = "Added  ✓";
-            await Task.Delay(1200);
-            add.Content = "Add to screen";
+            var original = add.Content;
+            add.Content = "Added. Click to add another";
+            await Task.Delay(1500);
+            add.Content = original;
         };
 
         var stack = new StackPanel { Children = { stage, name, desc } };
         if (result.Missing.Count > 0)
-            stack.Children.Add(new TextBlock
-            {
-                Text = "No sensor found for: " + string.Join(", ", result.Missing) + ". You can assign one after adding.",
-                FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.Parse("#FF9F43")), Margin = new Thickness(2, 0, 0, 8),
-            });
+        {
+            var missing = Kit.Text("No sensor found for: " + string.Join(", ", result.Missing) + ". You can assign one after adding.", "caption");
+            missing.TextWrapping = TextWrapping.Wrap;
+            missing.Margin = new Thickness(0, 0, 0, Tokens.S3);
+            missing.Res(TextBlock.ForegroundProperty, "Glance.Warn");
+            stack.Children.Add(missing);
+        }
         stack.Children.Add(add);
 
-        var card = new Border { Child = stack, Width = 300, Margin = new Thickness(0, 0, 14, 14) };
-        card.Classes.Add("card");
+        var card = Kit.Surface(stack, Tokens.S3);
+        card.Width = 300;
+        card.Margin = new Thickness(0, 0, Tokens.S3, Tokens.S3);
         return card;
     }
 

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Glance.App.Ui;
 using Glance.Core.Presets;
 using Glance.Core.Sensors;
 using Glance.Core.Themes;
@@ -36,23 +37,25 @@ public sealed class TemplatesWindow : Window
         BuildAccentChips();
         _panelStyle.SelectionChanged += (_, _) => Rebuild();
 
-        var title = new TextBlock { Text = "New theme", FontSize = 20, FontWeight = FontWeight.Bold };
-        var subtitle = new TextBlock { Text = "Start from a ready-made layout wired to this PC's sensors, then change anything you like. Your current theme is not touched until you save over it.", Opacity = 0.65, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 12) };
+        var title = Kit.Text("New theme", "title");
+        var subtitle = Kit.Text("Start from a ready-made layout wired to this PC's sensors, then change anything you like. Your current theme is not touched until you save over it.", "hint");
+        subtitle.Margin = new Thickness(0, Tokens.S1, 0, Tokens.S4);
 
         Control Labeled(string label, Control c)
         {
-            var cap = new TextBlock { Text = label.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-            cap.Classes.Add("caption");
+            var cap = Kit.Text(label, "secondary");
+            cap.VerticalAlignment = VerticalAlignment.Center;
+            cap.Margin = new Thickness(0, 0, Tokens.S3, 0);
             return new StackPanel { Orientation = Orientation.Horizontal, Children = { cap, c } };
         }
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new Thickness(0, 0, 0, 12) };
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.S5, Margin = new Thickness(0, 0, 0, Tokens.S4) };
         options.Children.Add(Labeled("Accent", _accentPanel));
         options.Children.Add(Labeled("Card style", _panelStyle));
 
-        var cancel = new Button { Content = "Cancel", HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-        cancel.Click += (_, _) => Close();
+        var cancel = Kit.DialogButtons(Kit.Button("Cancel", Close));
+        cancel.Margin = new Thickness(0, Tokens.S3, 0, 0);
 
-        var dock = new DockPanel { Margin = new Thickness(20) };
+        var dock = new DockPanel { Margin = new Thickness(Tokens.S5) };
         DockPanel.SetDock(title, Dock.Top); DockPanel.SetDock(subtitle, Dock.Top); DockPanel.SetDock(options, Dock.Top); DockPanel.SetDock(cancel, Dock.Bottom);
         dock.Children.Add(title); dock.Children.Add(subtitle); dock.Children.Add(options); dock.Children.Add(cancel);
         dock.Children.Add(new ScrollViewer { Content = _cards, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
@@ -69,8 +72,10 @@ public sealed class TemplatesWindow : Window
             var chip = new Button
             {
                 Width = 26, Height = 26, Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(13),
-                Background = new SolidColorBrush(Color.Parse(argb)), BorderBrush = selected ? Brushes.White : Brushes.Transparent, BorderThickness = new Thickness(2),
+                Background = new SolidColorBrush(Color.Parse(argb)), BorderThickness = new Thickness(2),
             };
+            if (selected) chip.Res(Button.BorderBrushProperty, "Glance.Text1"); else chip.BorderBrush = Brushes.Transparent;
+            Avalonia.Automation.AutomationProperties.SetName(chip, name + (selected ? ", chosen" : ""));
             ToolTip.SetTip(chip, name);
             chip.Click += (_, _) => { _accent = argb; BuildAccentChips(); Rebuild(); };
             _accentPanel.Children.Add(chip);
@@ -90,15 +95,23 @@ public sealed class TemplatesWindow : Window
     {
         var theme = template.Build(_sensors.Snapshot, options);
         var image = new Image { Source = Thumbnail(theme, renderer), Width = 300, Height = 200, Stretch = Stretch.Uniform };
-        var stage = new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = Brushes.Black };
-        var pages = theme.Pages.Count > 1 ? $"  ·  {theme.Pages.Count} pages" : "";
-        var name = new TextBlock { Text = template.Name + pages, FontWeight = FontWeight.SemiBold, Margin = new Thickness(2, 10, 0, 2) };
-        var desc = new TextBlock { Text = template.Description, Opacity = 0.65, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 10), MinHeight = 32 };
-        var use = new Button { Content = "Use this theme", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Background = new SolidColorBrush(Color.Parse("#4F8CFF")), Foreground = Brushes.White };
-        use.Click += (_, _) => { _onPick(template, options); Close(); };
+        var stage = new Border { Child = image, CornerRadius = new CornerRadius(Tokens.RadiusControl), ClipToBounds = true, Background = Brushes.Black };
+        var name = Kit.Text(template.Name, "section");
+        var pages = Kit.Text(theme.Pages.Count > 1 ? $"{theme.Pages.Count} pages" : "1 page", "caption");
+        var head = new DockPanel { Margin = new Thickness(0, Tokens.S3, 0, 2) };
+        DockPanel.SetDock(pages, Dock.Right);
+        head.Children.Add(pages); head.Children.Add(name);
+        var desc = Kit.Text(template.Description, "hint");
+        desc.Margin = new Thickness(0, 0, 0, Tokens.S3);
+        desc.MinHeight = 32;
+        var use = Kit.Button("Use this theme", () => { _onPick(template, options); Close(); }, accent: true);
+        use.HorizontalAlignment = HorizontalAlignment.Stretch;
+        use.HorizontalContentAlignment = HorizontalAlignment.Center;
+        Avalonia.Automation.AutomationProperties.SetName(use, "Use " + template.Name);
 
-        var card = new Border { Child = new StackPanel { Children = { stage, name, desc, use } }, Width = 320, Margin = new Thickness(0, 0, 14, 14) };
-        card.Classes.Add("card");
+        var card = Kit.Surface(new StackPanel { Children = { stage, head, desc, use } }, Tokens.S3);
+        card.Width = 324;
+        card.Margin = new Thickness(0, 0, Tokens.S3, Tokens.S3);
         return card;
     }
 

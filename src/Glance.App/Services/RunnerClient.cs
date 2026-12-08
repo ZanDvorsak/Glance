@@ -29,7 +29,21 @@ public static class RunnerClient
     /// session (M13). Blocks for up to the link's timeouts. The editor keeps the last answer in its own BackgroundProbe.
     /// </summary>
     [WorkerThread]   // a pipe round trip, and a process list when the tray does not answer
-    public static TrayState Probe() => TrayPresence.Probe(() => Link.Send(ControlCommand.Status), TrayPresence.TrayProcessesInThisSession);
+    public static TrayState Probe() => TrayPresence.Probe(AskStatus, TrayPresence.TrayProcessesInThisSession);
+
+    private static Glance.Core.Outputs.TrayDisplayStatus? _lastDisplay;
+
+    /// <summary>What the tray app's display showed (page n of m, paused) in the last <see cref="Probe"/> answer; null when no tray
+    /// app answered. One STATUS round trip serves both (review N1).</summary>
+    public static Glance.Core.Outputs.TrayDisplayStatus? LastDisplayStatus => Volatile.Read(ref _lastDisplay);
+
+    [WorkerThread]
+    private static string? AskStatus()
+    {
+        var reply = Link.Send(ControlCommand.Status);
+        Volatile.Write(ref _lastDisplay, Glance.Core.Outputs.TrayDisplayStatus.Parse(reply));
+        return reply;
+    }
 
     /// <summary>
     /// Sends one command and waits for the reply (null if the tray app could not be reached or did not answer in time).

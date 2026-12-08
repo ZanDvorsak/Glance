@@ -13,6 +13,10 @@ public sealed class AppSettings
     /// <summary>The setup check opens by itself the first time something required is missing; this remembers that it did.</summary>
     public bool SetupCheckShown { get; set; }
 
+    private List<string> _recent = new();
+    /// <summary>The editor's "Open recent" list, newest first (<see cref="Glance.Core.Editing.RecentThemes"/>). Missing or null in the file: empty.</summary>
+    public List<string> RecentThemes { get => _recent; set => _recent = value ?? new(); }
+
     private OutputSettings _outputs = new();
     /// <summary>Where the theme is shown (USB display, desktop widget, screen display). Missing or null in the file: the USB display only.</summary>
     public OutputSettings Outputs { get => _outputs; set => _outputs = value ?? new(); }

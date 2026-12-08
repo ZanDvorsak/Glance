@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Glance.App.Ui;
 using Glance.Core.Sensors;
 
 namespace Glance.App.Views;
@@ -21,11 +22,11 @@ public sealed class SensorBrowser : DockPanel
         public TextBlock? Value { get; set; }   // the value cell of the row's current list item
     }
 
-    private readonly TextBox _filter = new() { PlaceholderText = "Search sensors (e.g. fan, nct, core #3)...", Margin = new Thickness(0, 0, 0, 6) };
+    private readonly TextBox _filter = new() { PlaceholderText = "Search, for example fan, core #3 or nct", Margin = new Thickness(0, 0, 0, 10) };
     private readonly WrapPanel _groupChips = new() { Margin = new Thickness(0, 0, 0, 4) };
     private readonly WrapPanel _typeChips = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly ListBox _list = new() { MinHeight = 150 };
-    private readonly TextBlock _count = new() { Opacity = 0.6, FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
+    private readonly TextBlock _count = Kit.Text("", "hint");
 
     private readonly Dictionary<string, Row> _rows = new();
     /// <summary>Every header and row in display order. The list is given only the entries that pass the filter, because hiding items
@@ -37,9 +38,15 @@ public sealed class SensorBrowser : DockPanel
 
     public event Action<SensorInfo>? Picked;
 
+    /// <summary>The sensor selected in the list (single click), or null.</summary>
+    public SensorInfo? Selected => _list.SelectedItem is ListBoxItem { Tag: SensorInfo info } ? info : null;
+
+    /// <summary>Raised when the selection in the list changes.</summary>
+    public event Action? SelectionChanged;
+
     public SensorBrowser()
     {
-        var top = new StackPanel { Children = { _filter, Caption("GROUP"), _groupChips, Caption("TYPE"), _typeChips } };
+        var top = new StackPanel { Children = { _filter, Caption("Group"), _groupChips, Caption("Type"), _typeChips } };
         SetDock(top, Dock.Top);
         SetDock(_count, Dock.Bottom);
         Children.Add(top);
@@ -47,6 +54,7 @@ public sealed class SensorBrowser : DockPanel
         Children.Add(_list);
 
         _filter.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) ApplyFilter(); };
+        _list.SelectionChanged += (_, _) => SelectionChanged?.Invoke();
         _list.DoubleTapped += (_, _) =>
         {
             if (_list.SelectedItem is ListBoxItem { Tag: SensorInfo info }) Picked?.Invoke(info);
@@ -55,8 +63,8 @@ public sealed class SensorBrowser : DockPanel
 
     private static TextBlock Caption(string text)
     {
-        var t = new TextBlock { Text = text, Margin = new Thickness(2, 0, 0, 3) };
-        t.Classes.Add("caption");
+        var t = Kit.Text(text, "caption");
+        t.Margin = new Thickness(0, 0, 0, 4);
         return t;
     }
 
@@ -108,9 +116,9 @@ public sealed class SensorBrowser : DockPanel
         {
             var chip = new ToggleButton
             {
-                Content = text, IsChecked = isOn, FontSize = 10.5, Padding = new Thickness(8, 2), Margin = new Thickness(0, 0, 3, 3),
-                CornerRadius = new CornerRadius(999), MinHeight = 0,
+                Content = text, IsChecked = isOn,
             };
+            chip.Classes.Add("chip");
             chip.Click += (_, _) =>
             {
                 foreach (var c in all) c.IsChecked = ReferenceEquals(c, chip);   // behaves like a radio group
@@ -122,7 +130,7 @@ public sealed class SensorBrowser : DockPanel
         }
 
         Chip("All", null, selected is null);
-        foreach (var (name, count) in entries) Chip($"{name}  {count}", name, name == selected);
+        foreach (var (name, count) in entries) Chip($"{name} {count}", name, name == selected);
     }
 
     private void ApplyFilter()
@@ -144,8 +152,8 @@ public sealed class SensorBrowser : DockPanel
             if (header is not null)
             {
                 if (!shownPerGroup.TryGetValue(header, out var n)) continue;
-                var text = new TextBlock { Text = $"{header.ToUpperInvariant()}  ·  {n}", FontWeight = FontWeight.SemiBold, FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#4F8CFF")) };
-                visible.Add(new ListBoxItem { Content = text, IsHitTestVisible = false, Focusable = false, Margin = new Thickness(0, 8, 0, 2), Padding = new Thickness(4, 2) });
+                var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Kit.Text(header, "section"), Kit.Text(n.ToString(), "caption") } };
+                visible.Add(new ListBoxItem { Content = text, IsHitTestVisible = false, Focusable = false, Margin = new Thickness(0, 10, 0, 2), Padding = new Thickness(8, 2) });
             }
             else if (row is not null && Passes(row))
             {
@@ -154,7 +162,7 @@ public sealed class SensorBrowser : DockPanel
         }
         _list.ItemsSource = visible;
 
-        _count.Text = $"{shownPerGroup.Values.Sum()} of {_rows.Count} sensors · double-click to assign to the selected widget";
+        _count.Text = $"Showing {shownPerGroup.Values.Sum()} of {_rows.Count} sensors. Double-click one to use it.";
     }
 
     private static ListBoxItem MakeItem(Row row)
@@ -162,12 +170,14 @@ public sealed class SensorBrowser : DockPanel
         var info = row.Info;
         var value = new TextBlock
         {
-            HorizontalAlignment = HorizontalAlignment.Right, FontWeight = FontWeight.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Right, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") },
             Text = info.Value is { } v ? $"{v:0.##} {info.Unit}".Trim() : "n/a",
         };
         row.Value = value;
         var name = new TextBlock { Text = info.Name, TextTrimming = TextTrimming.CharacterEllipsis };
-        var sub = new TextBlock { Text = $"{info.Hardware}  ·  {info.Type}", FontSize = 11, Opacity = 0.55, TextTrimming = TextTrimming.CharacterEllipsis };
+        var sub = Kit.Text($"{info.Hardware}, {info.Type.ToLowerInvariant()}", "caption");
+        sub.TextTrimming = TextTrimming.CharacterEllipsis;
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         grid.Children.Add(new StackPanel { Children = { name, sub } });
         Grid.SetColumn(value, 1);

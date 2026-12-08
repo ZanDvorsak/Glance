@@ -19,6 +19,14 @@ public partial class Theme : ObservableObject
     [ObservableProperty] private int _width = 480;
     [ObservableProperty] private int _height = 320;
     [ObservableProperty] private string _backgroundColor = "#FF000000";
+    /// <summary>No background (<see cref="Backgrounds"/>): the background colour with alpha 0. Derived from it, so not saved.</summary>
+    [JsonIgnore]
+    public bool NoBackground
+    {
+        get => Backgrounds.IsNone(BackgroundColor);
+        set { var c = Backgrounds.WithNone(BackgroundColor, value); if (c != BackgroundColor) BackgroundColor = c; }
+    }
+    partial void OnBackgroundColorChanged(string value) => OnPropertyChanged(nameof(NoBackground));
     /// <summary>With more than one page, switch between them automatically using each page's duration.</summary>
     [ObservableProperty] private bool _autoRotate = true;
 
