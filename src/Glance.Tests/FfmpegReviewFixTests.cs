@@ -240,4 +240,20 @@ public class VideoRetryTests
             Assert.Equal(1, created());
         }
     }
+
+    [Fact]
+    public void CR3_L3_a_video_keeps_asking_for_frames_also_while_it_shows_its_loading_note()
+    {
+        var (r, _, setNow) = Renderer();
+        using (r)
+        {
+            var t = VideoTheme();
+            for (long ms = 0; ms <= 3_000; ms += 1_000)   // past the size settling: only the video rule is left
+            {
+                setNow(ms);
+                Fake.Render(t, null, renderer: r).Dispose();
+                Assert.True(r.LastRedrawHint.Animating, $"a video widget at {ms} ms must keep the frame pump drawing");
+            }
+        }
+    }
 }

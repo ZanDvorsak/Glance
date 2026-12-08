@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Glance.Runner.Outputs;
 
-/// <summary>The few Win32 calls the desktop widget needs. System32 only (like Glance.Core's imports).</summary>
+/// <summary>The few Win32 calls the desktop widget and the screen display need. System32 only (like Glance.Core's imports).</summary>
 internal static class NativeWin
 {
     public const int GWL_EXSTYLE = -20;
@@ -33,6 +33,7 @@ internal static class NativeWin
     public const int WM_WINDOWPOSCHANGING = 0x0046;
     public const int WM_NCHITTEST = 0x0084;
     public const int WM_NCLBUTTONDBLCLK = 0x00A3;
+    public const int WM_ENTERSIZEMOVE = 0x0231;
     public const int WM_EXITSIZEMOVE = 0x0232;
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_GETDPISCALEDSIZE = 0x02E4;
@@ -81,6 +82,74 @@ internal static class NativeWin
         beforeRedraw?.Invoke();
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
+
+    // ---- the screen display: is it covered by other windows? ----
+
+    private const uint GW_HWNDPREV = 3;
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_CLOAKED = 14;
+    private const int MaxWindowsAbove = 1000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    /// <summary><c>GetWindowRgnBox</c>'s answer when the window has no window region.</summary>
+    private const int RGN_ERROR = 0;
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int GetWindowRgnBox(IntPtr hWnd, out RECT rect);
+
+    [DllImport("dwmapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out RECT value, int size);
+
+    [DllImport("dwmapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out int value, int size);
+
+    /// <summary>
+    /// The rectangles (physical pixels) of the visible windows above <paramref name="hwnd"/> in the z-order that hide what is
+    /// below them: not minimised, not cloaked (another virtual desktop, a suspended app), not layered or click-through, not DirectComposition, not clipped by a region
+    /// (overlays that may be see-through count as not covering, so the display keeps drawing). Cheap: a walk up the z-order.
+    /// </summary>
+    public static IEnumerable<Glance.Core.Outputs.PixelRect> OpaqueWindowsAbove(IntPtr hwnd)
+    {
+        int n = 0;
+        for (var h = GetWindow(hwnd, GW_HWNDPREV); h != IntPtr.Zero && n < MaxWindowsAbove; h = GetWindow(h, GW_HWNDPREV), n++)
+        {
+            if (!IsWindowVisible(h)) continue;   // most windows: skip the other calls
+            var facts = new Glance.Core.Outputs.WindowFacts(true, IsIconic(h), Cloaked(h), (long)GetWindowLongPtr(h, GWL_EXSTYLE),
+                GetWindowRgnBox(h, out _) != RGN_ERROR);
+            if (!Glance.Core.Outputs.Occlusion.Hides(facts)) continue;   // the rule (Core, tested): when unsure, not covering
+            // the visible frame, without the invisible resize borders GetWindowRect includes
+            if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT r, Marshal.SizeOf<RECT>()) != 0 && !GetWindowRect(h, out r)) continue;
+            if (r.Right > r.Left && r.Bottom > r.Top) yield return new Glance.Core.Outputs.PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        }
+    }
+
+    /// <summary>DWM's cloaked state (another virtual desktop, a suspended app); null when it could not be read.</summary>
+    public static bool? Cloaked(IntPtr hwnd) =>
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 ? cloaked != 0 : null;
 
     /// <summary>The documented way to keep a window below all others (no WorkerW parenting): HWND_BOTTOM, without moving, sizing or activating it.</summary>
     public static void SendToBottom(IntPtr hwnd) =>

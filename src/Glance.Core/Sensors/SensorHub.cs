@@ -86,7 +86,22 @@ public sealed class SensorHub : ISensorSource, IDisposable
             _ => _pipe.HasData ? _pipe.Snapshot : Array.Empty<SensorInfo>(),
         };
         if (Environment.TickCount64 - _drivesAt > 5000) { _drives = _readDrives(); _drivesAt = Environment.TickCount64; }
-        _merged = baseList.Concat(_drives).ToList();
+        var next = baseList.Concat(_drives).ToList();
+        if (!SameReadings(_merged, next)) _merged = next;   // equal values: keep the old list, so a frame pump sees "nothing changed" (review L4)
+    }
+
+    /// <summary>
+    /// True when both lists hold the same sensors with the same values in the same order (records compare by value; NaN equals
+    /// NaN). The hub then keeps its old snapshot, so readers that compare snapshots by reference (the on-screen outputs'
+    /// <c>RenderGate</c>) only redraw for a real change.
+    /// </summary>
+    public static bool SameReadings(IReadOnlyList<SensorInfo> a, IReadOnlyList<SensorInfo> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+            if (!a[i].Equals(b[i])) return false;
+        return true;
     }
 
     private async Task MergeLoop()

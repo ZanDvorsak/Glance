@@ -9,7 +9,7 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - **CR2 (done, see "What CR2 did"): one desktop widget, hosted in the tray app** (WinForms). Borderless at the theme's pixel size x `Scale`, draggable.
   Layer per user choice: `Desktop` (documented `SetWindowPos(HWND_BOTTOM)` re-asserted, not WorkerW parenting), `Normal`, `TopMost`.
   Optional click-through. Tray becomes PerMonitorV2 DPI aware. Only one widget.
-- **CR3: screen display.** Full screen on a chosen monitor (remembered, starts at sign-in) or a resizable window, rendered at target size.
+- **CR3 (done, see "What CR3 did"): screen display.** Full screen on a chosen monitor (remembered, starts at sign-in) or a resizable window, rendered at target size.
   The editor's `VirtualDisplayWindow` moves onto `FramePump`.
 
 ## What CR1 did
@@ -67,9 +67,9 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 
 - The editor saves settings with `SaveKeepingOutputs` in `Task.Run` (review L1); its setup check reads `LcdEnabled` from disk (review M1).
 - Two programs calling `Update` at the same instant: last writer wins (small window).
-- `Screen.StartAtSignIn` is stored but not in `OutputPlan` yet (CR3 decides how sign-in start is known).
+- `Screen.StartAtSignIn`: decided in CR3 by `ScreenStartGate` in the tray (not in `OutputPlan`).
 - The editor's own "Send to display" (no tray running) still opens USB when asked; no-LCD mode only stops automatic USB use.
-- **Pump cost (review L4, for CR3):** every 100 ms the pump renders and hashes the whole target even when nothing changed (4K is ~33 MB, 10 times a second). Measure CPU in CR3; if high, tick slower for large targets or skip rendering while the sensor snapshot and theme are unchanged.
+- **Pump cost (review L4):** fixed in CR3 (`RenderGate`, numbers in "What CR3 did").
 - **Lenient settings are enums only:** a wrong type for a bool or number (`"LcdEnabled": "no"`) still moves the whole settings.json aside as WrongContent.
 - **UI hosts stop pumps with `RequestStop()`** (never waits); a sink must not `Invoke` onto the thread that stops the pump.
 
@@ -139,3 +139,82 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - A live theme's new size is picked up at the next 2 s tick; the pump still renders 10 times a second when nothing changed (L4, CR3).
 - The place is keyed on the monitor's device name (`\\.\DISPLAYn`). Windows can renumber monitors after a driver update or a re-plug; the
   widget then lands on another monitor (or the primary, if the name is gone) at the same offset, until it is dragged again.
+
+## What CR3 did (screen display, virtual display, pump cost)
+
+- **Pump cost (review L4), `RenderGate` + `RedrawHint` (Core, tested):** the pump draws only when an input changed: theme (reference or
+  `themeVersion`), sensor snapshot, page, target size, a forced `Wake`/visible change, a failed frame, the 10 s forced refresh, or the
+  renderer's hint (`ThemeRenderer.LastRedrawHint`: video, GIF, a clock with fractions, a picture still loading -> every tick; a clock -> on
+  the wall-clock second; a graph -> per sample). The frame hash stays as the second filter.
+- **CPU, % of one core, one pump, 8 sensors + 8 bars** (scratch bench, Release, mean of 2 runs of 10-15 s). Corrected after the review
+  (L4): the first table was measured with a new sensor list every 1 s, but `SensorHub` makes a new list every 500 ms, so it was optimistic.
+  Now measured at that real rhythm (values change every 1 s, a list every 500 ms):
+
+  | Case | No gate (before CR3) | Gate, new list every 500 ms (CR3 as reviewed) | Gate + equal list kept (L4 fix) |
+  |---|---|---|---|
+  | static 1080p | 3.2 | 1.8 | 1.8 (1.5-2.0, noise) |
+  | static 4K | 13.6 | 3.5 | 2.0 |
+  | animated 1080p (clock + graph) | 4.7 | 2.5 | 2.0 |
+  | animated 4K | 15.5 | 6.8 | 4.8 |
+  | idle (no target) | 0.3-0.5 | 0.4 | 0.4-0.8 |
+
+  The reviewer measured 4K static at 3.6 % for the middle column (matches). Static frames presented: 1 per second in all gated columns.
+
+- **Core, tested** (`ScreenDisplayTests.cs`):
+  - `ScreenController` + `IScreenView`: the screen display's rules apart from WinForms (like `WidgetController`).
+    - FullScreen = `MonitorMath.FullScreenRect` of the chosen monitor (gone -> primary). Window = `WindowBounds` relative to its monitor;
+      none -> 60 % of the work area, centred; too big -> shrunk (16 px slack for invisible borders); unreachable title bar -> moved onto the monitor.
+    - A moved/resized window is saved 500 ms later (a drag at its end; Win+Arrow and Snap once they settle, review N3) and stays **pending** until a plan carries it (same rule as the widget).
+    - F11 (`ToggleTarget`): Window -> FullScreen on the monitor holding the window's centre; FullScreen -> Window on the same monitor.
+    - Sleep -> `SetRendering(false)`, window kept.
+  - `ScreenStartGate`: at tray start the screen display opens only if `StartAtSignIn` is on; otherwise it waits until the mode or monitor
+    is changed (tray menu or editor) or picked in the tray menu.
+  - `Occlusion.IsFullyCovered` (rect subtraction): a window covered by opaque windows stops rendering (`Visible=false`), like minimised.
+  - `MonitorLabels` / `DisplayMonitors.Read`: "Full screen on DELL U2518D (2560 x 1440)" (friendly names from `QueryDisplayConfig`).
+- **Runner:** `ScreenForm` (`IFrameSink`, copies under a lock, one `BeginInvoke` at a time, never `Invoke`).
+  - FullScreen: borderless on the monitor's full rect, not topmost, not maximised; cursor hidden after 3 s idle; Esc or the right-click
+    menu "Close screen display" (also Task Manager, review N2) -> the window closes at once, then `Mode=Off` is saved; a failed save keeps it closed and says so in a tray balloon (review L1). Window: sizable, title "Glance screen display". F11 or double-click toggles.
+    Space/Right/PageDown next page, Left/PageUp previous.
+  - Draws the pump's frame 1:1 at `ClientSize` (physical px, black bars from `FitPolicy`). Minimised, fully covered, cloaked (another virtual desktop) or locked -> pump `Visible=false` (`ScreenVisibility`, review N5).
+  - `OutputHost` hosts 0..1 `ScreenForm` next to the widget: same plan diff, power events, `DisplaySettingsChanged` re-resolve, saves on
+    `_settingsWork` via `TraySettingsSync.Save` (self-write guard), pumps stopped with `StopAll` before the sensors are disposed.
+  - Tray menu **Screen display**: Off / Full screen on <each monitor> / Window / "Open when Glance starts" (rebuilt each time it opens; was "Start at sign-in", review N5: it applies to every tray start).
+- **Editor:** the status bar button is now **Widget & screen** (`OutputsWindow`): the widget options plus the screen choices and "Open when Glance starts" (was Start at
+  sign-in). Same rules as CR2: `AppSettings.Update` on a `SerialWork`, no `RELOAD`.
+- **Editor virtual display** (`VirtualDisplayWindow`): on `FramePump` with an Avalonia sink. Target = client size x `RenderScaling`,
+  `WriteableBitmap` at 96 x scaling DPI, `Stretch.None`, no interpolation (1:1). Frames go to the UI thread with `Dispatcher.UIThread.Post`.
+  `MainWindow` bumps `_themeVersion` on every model change (also during drags) so in-place edits redraw; it stops the pump (bounded 1 s)
+  before it disposes the sensors. The no-`Invoke(` scan rule now also covers this file.
+
+## CR3 tests and checks
+
+- `RenderGateTests` (15): 8 failed against a stub gate first. `ScreenDisplayTests` (29). FramePump tests updated (a frame with no changed
+  input is no longer drawn again).
+- Mutation checks, each caught: gate ignores changed inputs (4 fail), no forced refresh (1), ignores "animating" (2), ignores the
+  clock/graph period (1);
+  `Dispatcher.UIThread.Invoke` in `VirtualDisplayWindow` (scan rule).
+- `M1_the_editor_hands_its_exit_blank...` now also checks the virtual pump is stopped before the hub is disposed (fails with `RequestStop` only).
+- Full suite: 1198 passed, 3 runs. Release build 0 errors.
+- **By eye** (scratch harnesses, `PrintWindow`; the installed tray app was running, so the built tray and editor were not started):
+  `OutputHost` + `ScreenForm` in Window mode at 900x600 and resized to 500x700: crisp text, black bars, clock ticking. `VirtualDisplayWindow`
+  alone: crisp at 960x640 and 600x800, an in-place edit with a version bump showed within 0.6 s, ~2 frames/s with a ticking clock, pump
+  stopped within the 1 s budget.
+- **After the review** (`docs/reviews/review-screen-display.md`, "Fixes after review"): 18 new tests (`ScreenReviewFixTests`, hint, pump,
+  scan and hub tests); each fails with its fix or rule removed. Full suite 1216 passed, 3 runs. Release build 0 errors.
+  The window-only fixes (N2 close reasons, N3 snap moves, N5 cloaked/locked wiring) were built, not run.
+
+## CR3: not verified here (needs hands/eyes)
+
+- The real tray menu and full screen on each monitor, Esc, F11, cursor hiding, window size/place remembered across restarts.
+- Mixed DPI (all monitors here are 100 %), unplugging a monitor, sleep/wake, "Open when Glance starts", live theme edits reaching the tray's screen display.
+- Esc with settings.json locked (closes, balloon), Task Manager "End task" on the window, Win+Arrow / Snap then restart (place kept), a see-through overlay over the display (keeps drawing), another virtual desktop and Win+L (stops drawing, resumes).
+
+## CR3 known limits
+
+- "Open when Glance starts" (`StartAtSignIn`) lives in the tray's memory and applies to every tray start (sign-in, restart, update): picking in the editor exactly the mode and monitor already saved does not open it (use the tray menu).
+- Full screen and window share `MonitorId`: picking full screen on another monitor, then Window, opens the window on that monitor at the saved offset.
+- Occlusion counts only visible, uncloaked windows that cannot be see-through (not layered, click-through, DirectComposition or region-clipped; review L2) and is checked every 500 ms. A see-through overlay never stops drawing; a window that is really opaque but uses one of those styles does not count as covering (a wasted frame, never a frozen screen).
+- Full screen is not topmost (review N1, kept on purpose): on the monitor with the taskbar, Windows keeps the taskbar on top while another window has the focus; click the display (or press F11 twice) to hide it again.
+- The editor's virtual display renders the live theme objects on the pump's thread: an edit mid-frame is retried next tick
+  (`InvalidOperationException`) or after a 1 s back-off (other errors).
+- Monitors are keyed on `\\.\DISPLAYn` (same limit as the widget).

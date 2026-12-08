@@ -219,6 +219,24 @@ public class SensorFeedTests
         Assert.False(hub.FromService);
     }
 
+    [Fact]
+    public async Task CR3_L4_the_hub_keeps_its_snapshot_while_the_values_stay_equal_and_replaces_it_on_a_change()
+    {
+        // a frame pump compares snapshots by reference: a new list of equal values every 500 ms would redraw twice a second
+        var local = Device("local", ("/local", 2f));
+        var pipe = new PipeSensorClient(PipeName(), TimeSpan.FromMilliseconds(1500), TestPipes.Own, new ManualClock().Now);   // no service
+        using var hub = new SensorHub(pipe, () => new SensorService(() => new[] { local }), NoDrives, TimeSpan.FromMilliseconds(50));
+
+        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/local"), TestWait.GenerousMs), "the local sensors never arrived");
+        var first = hub.Snapshot;
+        await Task.Delay(1600);   // three merges and a local update with the same value
+        Assert.Same(first, hub.Snapshot);
+
+        local.List[0] = local.List[0] with { Value = 3f };
+        Assert.True(await Eventually(() => hub.Snapshot.Any(s => s.Id == "/local" && s.Value == 3f), TestWait.GenerousMs), "a changed value never arrived");
+        Assert.NotSame(first, hub.Snapshot);
+    }
+
     // ---- one failing device ------------------------------------------------------------------------------------------
 
     [Fact]

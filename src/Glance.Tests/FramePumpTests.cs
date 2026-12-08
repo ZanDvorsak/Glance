@@ -51,13 +51,17 @@ internal sealed class CountingRenderer : IPageRenderer
     public Func<Exception?>? Fail;
     public int DelayMs;
 
-    public void Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page)
+    /// <summary>What Render says the frame needs; null: what the real renderer says.</summary>
+    public RedrawHint? Hint;
+
+    public RedrawHint Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page)
     {
         Thread = Environment.CurrentManagedThreadId;
         Interlocked.Increment(ref Renders);
         if (DelayMs > 0) System.Threading.Thread.Sleep(DelayMs);
         if (Fail?.Invoke() is { } e) throw e;
-        _inner.Render(canvas, theme, sensors, page);
+        var inner = _inner.Render(canvas, theme, sensors, page);
+        return Hint ?? inner;
     }
 
     public void Dispose() { Interlocked.Increment(ref Disposes); _inner.Dispose(); }
@@ -84,6 +88,30 @@ public class FramePumpTests
         var deadline = DateTime.UtcNow + TestWait.Generous;
         while (!condition()) { if (DateTime.UtcNow > deadline) return false; Thread.Sleep(5); }
         return true;
+    }
+
+    [Theory]
+    [InlineData(false)]   // any error: back-off, then again
+    [InlineData(true)]    // "collection was modified" (the theme edited mid-frame): again next tick
+    public void CR3_L3_a_frame_that_failed_after_a_good_one_is_drawn_again_though_no_input_changed(bool invalidOperation)
+    {
+        int failures = 0;
+        var theme = Plain();   // one theme: nothing changes between frames
+        var (pump, sink, renderers) = Make(() => theme, () => (48, 32), setup: r => r.Fail = () =>
+            Interlocked.Decrement(ref failures) >= 0 ? (invalidOperation ? new InvalidOperationException("Collection was modified") : new IOException("font file busy")) : null);
+        using (pump)
+        {
+            pump.Start();
+            Assert.True(sink.WaitFor(1));
+            Assert.True(Eventually(() => renderers.Count == 1 && renderers[0].Renders == 1));
+            Thread.Sleep(50);
+            Assert.Equal(1, renderers[0].Renders);   // nothing changed: the gate keeps it idle
+
+            Interlocked.Exchange(ref failures, 1);
+            pump.Wake();   // a forced frame (same inputs) that fails once
+            Assert.True(Eventually(() => renderers[0].Renders >= 3),
+                $"after the failed frame the pump must try again; renders = {renderers[0].Renders} (without RenderGate.Failed it waits for the 60 s refresh)");
+        }
     }
 
     [Fact]
@@ -147,7 +175,7 @@ public class FramePumpTests
         {
             pump.Start();
             Assert.True(sink.WaitFor(1));
-            Assert.True(Eventually(() => pump.RendersAttempted >= 5));
+            Thread.Sleep(50);   // 5 ticks: nothing changed, so nothing new is drawn or presented (RenderGateTests)
             Assert.Equal(1, sink.Count);
             sensors.Snapshot = new[] { new SensorInfo("/cpu/load", "CPU", "Load", "Load", 90, "%") };
             Assert.True(sink.WaitFor(2));
