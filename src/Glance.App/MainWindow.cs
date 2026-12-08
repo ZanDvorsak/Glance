@@ -19,6 +19,7 @@ using Glance.Core.Usb;
 using Glance.Core.Settings;
 using Glance.App.Views;
 using Glance.Core.Media;
+using Glance.Core.Outputs;
 using Glance.Core.Presets;
 using Glance.Core.Setup;
 using Glance.Core.Sensors;
@@ -44,6 +45,7 @@ public sealed class MainWindow : Window
     private Border _stage = null!;
     private bool _syncingPageBar;
     private VirtualDisplayWindow? _virtual;
+    private long _themeVersion;   // bumped by every edit: the virtual display's pump redraws only when it changes (the theme is edited in place)
 
     private sealed record ScreenPreset(string Label, int W, int H);
     private static readonly ScreenPreset[] ScreenPresets =
@@ -200,7 +202,8 @@ public sealed class MainWindow : Window
             PendingTrayClose = Task.Run(() => RunnerClient.CloseLink(TrayCloseBudget));
             if (OperatingSystem.IsWindows()) _powerWatcher?.Dispose();
             _renderer.Dispose();
-            Observe(_displayWork.Run(_hub.Dispose), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
+            var virtualPump = _virtual?.Pump;   // its thread reads the sensors: stopped (bounded) before they go
+            Observe(_displayWork.Run(() => { if (virtualPump is not null) FramePump.StopAll(new[] { virtualPump }, TimeSpan.FromSeconds(1)); _hub.Dispose(); }), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
             // off the UI thread (it reads the file first: the tray app may have changed Outputs, and this copy must not undo
             // that); Program waits for it with the exit blank (review L1)
             PendingSettingsSave = Task.Run(() => _settings.SaveKeepingOutputs());
@@ -503,7 +506,7 @@ public sealed class MainWindow : Window
     private void OpenVirtualDisplay()
     {
         if (_virtual is { IsVisible: true }) { _virtual.Activate(); return; }
-        _virtual = new VirtualDisplayWindow(() => _theme, _hub);
+        _virtual = new VirtualDisplayWindow(() => _theme, _hub, () => Interlocked.Read(ref _themeVersion));
         _virtual.Closed += (_, _) => _virtual = null;
         _virtual.Show(this);
     }
@@ -712,6 +715,7 @@ public sealed class MainWindow : Window
 
     private void HookTheme()
     {
+        Interlocked.Increment(ref _themeVersion);
         if (_hookedTheme is not null)
         {
             _hookedTheme.PropertyChanged -= OnModelChanged;
@@ -746,6 +750,7 @@ public sealed class MainWindow : Window
     /// <summary>Any edit restarts a short timer; when it fires, the burst of changes becomes one undo step.</summary>
     private void OnModelChanged(object? s, PropertyChangedEventArgs e)
     {
+        Interlocked.Increment(ref _themeVersion);   // before the early return: drags show live in the virtual display
         if (_restoring || _dragging || _handle != Handle.None) return;  // drags commit on release
         _commitTimer.Stop(); _commitTimer.Start();
     }

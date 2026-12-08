@@ -186,14 +186,19 @@ public class UiThreadBlockingScanTests
     public void L3_the_on_screen_output_hosts_never_wait_for_the_UI_thread_with_Invoke()
     {
         // A pump's sink runs on the pump's thread; Invoke there waits for the UI thread, which may be waiting for the pump (Stop).
+        // CR3: the editor's virtual display has a pump sink too
+        var virtualDisplay = SourceFiles("Glance.App")
+            .Where(f => Relative(f).Replace('\\', '/') == "Glance.App/Views/VirtualDisplayWindow.cs").ToList();
+        Assert.Single(virtualDisplay);
         var hits = SourceFiles("Glance.Runner")
             .Where(f => Relative(f).Replace('\\', '/').StartsWith("Glance.Runner/Outputs/", StringComparison.Ordinal))
+            .Concat(virtualDisplay)
             .SelectMany(f => UiThreadScanner.Sanitize(File.ReadAllText(f)).Split('\n')
                 .Select((line, i) => (File: Relative(f), Line: i + 1, Text: line))
                 .Where(l => SyncInvoke.IsMatch(l.Text)))
             .Select(h => $"{h.File}:{h.Line}: {h.Text.Trim()}")
             .ToList();
-        Assert.True(hits.Count == 0, "Invoke( in Runner/Outputs (use BeginInvoke):\n" + string.Join("\n", hits));
+        Assert.True(hits.Count == 0, "Invoke( in Runner/Outputs or the virtual display (use BeginInvoke or Post):\n" + string.Join("\n", hits));
     }
 
     [Fact]
