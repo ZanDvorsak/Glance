@@ -6,15 +6,21 @@ using Microsoft.Win32;
 namespace Glance.Core.Setup;
 
 public enum CheckStatus { Ok, Info, Warning, Problem }
-/// <summary><see cref="WingetInstallMachine"/> installs for all users (machine scope, Windows asks for administrator rights).</summary>
-public enum FixKind { None, OpenUrl, WingetInstall, OpenServiceDialog, WingetInstallMachine }
+/// <summary><see cref="WingetInstallMachine"/> installs for all users (machine scope, Windows asks for administrator rights).
+/// <see cref="NoUsbDisplay"/> and <see cref="UseUsbDisplay"/> switch settings <c>Outputs.LcdEnabled</c> off and on.</summary>
+public enum FixKind { None, OpenUrl, WingetInstall, OpenServiceDialog, WingetInstallMachine, NoUsbDisplay, UseUsbDisplay }
 
-/// <summary>One line of the setup check: what was looked at, the verdict, and (when there is one) a one-click fix.</summary>
+/// <summary>
+/// One line of the setup check: what was looked at, the verdict, and (when there is one) a one-click fix. A second,
+/// optional action (<paramref name="AltFix"/>) sits next to it, for example "I don't have a Glance USB display".
+/// </summary>
 public sealed record CheckResult(string Id, string Title, CheckStatus Status, string Detail,
-    string? FixLabel = null, FixKind Fix = FixKind.None, string? FixArg = null);
+    string? FixLabel = null, FixKind Fix = FixKind.None, string? FixArg = null,
+    string? AltFixLabel = null, FixKind AltFix = FixKind.None);
 
 /// <summary>Facts only the running app knows.</summary>
-public sealed record SetupContext(bool SensorsFromService, int SensorCount, Glance.Core.Service.ServiceState Service, bool TrayRunning);
+/// <param name="LcdEnabled">The user has a USB display (settings <c>Outputs.LcdEnabled</c>); false skips the display and driver checks.</param>
+public sealed record SetupContext(bool SensorsFromService, int SensorCount, Glance.Core.Service.ServiceState Service, bool TrayRunning, bool LcdEnabled = true);
 
 /// <summary>Checks what Glance depends on and says what to do about anything missing. Reads only; changes nothing.</summary>
 public static class SetupChecks
@@ -31,9 +37,9 @@ public static class SetupChecks
 
         // the service holds the display while the tray app (or the editor) draws; do not try to open it underneath them
         bool glanceUsesDisplay = ctx.Service == Glance.Core.Service.ServiceState.Running || ctx.TrayRunning;
-        list.Add(CheckDisplay(glanceUsesDisplay));
+        list.Add(CheckDisplay(glanceUsesDisplay, ctx.LcdEnabled));
 
-        if (!glanceUsesDisplay && Process.GetProcessesByName("aida64").Length > 0)
+        if (ctx.LcdEnabled && !glanceUsesDisplay && Process.GetProcessesByName("aida64").Length > 0)
             list.Add(new CheckResult("aida64", "AIDA64 is running", CheckStatus.Warning,
                 "AIDA64 uses the same display. Close it completely (including its tray icon) so Glance can draw on it."));
 
@@ -149,8 +155,10 @@ public static class SetupChecks
 
     // ---- display ------------------------------------------------------------------------------------------------
 
-    private static CheckResult CheckDisplay(bool runnerRunning)
+    /// <summary>The display row. With the USB display switched off it does not look at USB or the registry at all.</summary>
+    internal static CheckResult CheckDisplay(bool runnerRunning, bool lcdEnabled)
     {
+        if (!lcdEnabled) return NoUsbDisplayRow();
         bool dllPresent = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "libusb0.dll"));
         bool found = false;
         string? openError = null;
@@ -169,9 +177,31 @@ public static class SetupChecks
     }
 
     /// <summary>Pure decision logic for the display row, separated so it can be tested without hardware.</summary>
+    /// <param name="lcdEnabled">Settings <c>Outputs.LcdEnabled</c>. False: the user has no USB display, so nothing about it is a problem.</param>
+    public static CheckResult DiagnoseDisplay(bool dllPresent, bool found, bool runnerRunning, string? openError, bool registered, string? driverService, bool lcdEnabled)
+        => lcdEnabled ? DiagnoseDisplay(dllPresent, found, runnerRunning, openError, registered, driverService) : NoUsbDisplayRow();
+
+    private const string DisplayId = "display", DisplayTitle = "USB display (1908:0102)";
+
+    /// <summary>The display row when the user said they have no Glance USB display: information, with the way back.</summary>
+    private static CheckResult NoUsbDisplayRow() =>
+        new(DisplayId, DisplayTitle, CheckStatus.Info,
+            "No USB display: Glance shows your theme on-screen only. No driver is needed. If you get a Glance USB display later, click I have a USB display.",
+            "I have a USB display", FixKind.UseUsbDisplay);
+
+    /// <summary>Offered next to every display problem, so people without the hardware are not sent to install a driver.</summary>
+    private static CheckResult WithNoDisplayOption(CheckResult r) =>
+        r with { AltFixLabel = "I don't have a Glance USB display", AltFix = FixKind.NoUsbDisplay };
+
     public static CheckResult DiagnoseDisplay(bool dllPresent, bool found, bool runnerRunning, string? openError, bool registered, string? driverService)
     {
-        const string id = "display", title = "USB display (1908:0102)";
+        var r = DiagnoseUsbDisplay(dllPresent, found, runnerRunning, openError, registered, driverService);
+        return r.Status == CheckStatus.Problem ? WithNoDisplayOption(r) : r;
+    }
+
+    private static CheckResult DiagnoseUsbDisplay(bool dllPresent, bool found, bool runnerRunning, string? openError, bool registered, string? driverService)
+    {
+        const string id = DisplayId, title = DisplayTitle;
         if (!dllPresent)
             return new CheckResult(id, title, CheckStatus.Problem,
                 "The libusb-win32 driver is not installed on this PC. Install it with Zadig. " + DriverHelp,

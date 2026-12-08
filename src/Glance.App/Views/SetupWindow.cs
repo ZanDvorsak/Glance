@@ -13,15 +13,17 @@ public sealed class SetupWindow : Window
 {
     private readonly Func<SetupContext> _context;
     private readonly Action _openService;
+    private readonly Func<bool, Task<bool>> _setLcdEnabled;
     private readonly StackPanel _rows = new() { Spacing = 8 };
     private readonly TextBlock _summary = new() { FontSize = 15, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.85, IsVisible = false };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private bool _busyChecking, _installing;
 
-    public SetupWindow(Func<SetupContext> context, Action openService)
+    /// <param name="setLcdEnabled">Saves settings <c>Outputs.LcdEnabled</c> ("I don't have a Glance USB display" / "I have a USB display"); true when saved.</param>
+    public SetupWindow(Func<SetupContext> context, Action openService, Func<bool, Task<bool>> setLcdEnabled)
     {
-        _context = context; _openService = openService;
+        _context = context; _openService = openService; _setLcdEnabled = setLcdEnabled;
         Title = "Setup check";
         Width = 720; Height = 640; MinWidth = 520; MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -95,7 +97,10 @@ public sealed class SetupWindow : Window
         grid.Children.Add(dot);
         Grid.SetColumn(text, 1); grid.Children.Add(text);
 
-        if (FixButton(r) is { } fix) { fix.Margin = new Thickness(12, 0, 0, 0); fix.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(fix, 2); grid.Children.Add(fix); }
+        var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        if (FixButton(r) is { } fix) actions.Children.Add(fix);
+        if (r.AltFix != FixKind.None && r.AltFixLabel is { } altLabel) actions.Children.Add(LcdChoiceButton(altLabel, r.AltFix));
+        if (actions.Children.Count > 0) { Grid.SetColumn(actions, 2); grid.Children.Add(actions); }
 
         var card = new Border { Child = grid };
         card.Classes.Add("card");
@@ -105,6 +110,7 @@ public sealed class SetupWindow : Window
     private Button? FixButton(CheckResult r)
     {
         if (r.Fix == FixKind.None || r.FixLabel is null) return null;
+        if (r.Fix is FixKind.NoUsbDisplay or FixKind.UseUsbDisplay) return LcdChoiceButton(r.FixLabel, r.Fix);
 
         // once Zadig is installed, the useful action is to start it
         if (r.Fix == FixKind.WingetInstall && r.FixArg == SetupChecks.ZadigId && FindZadig() is { } zadig)
@@ -127,6 +133,23 @@ public sealed class SetupWindow : Window
                 case FixKind.OpenUrl: Process.Start(new ProcessStartInfo(r.FixArg!) { UseShellExecute = true }); break;
                 case FixKind.WingetInstall or FixKind.WingetInstallMachine: await InstallAsync(r, b); break;
             }
+        };
+        return b;
+    }
+
+    /// <summary>"I don't have a Glance USB display" (on-screen only, no driver needed) and the way back.</summary>
+    private Button LcdChoiceButton(string label, FixKind kind)
+    {
+        var b = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+        b.Click += async (_, _) =>
+        {
+            b.IsEnabled = false;
+            bool on = kind == FixKind.UseUsbDisplay;
+            bool saved = await _setLcdEnabled(on);
+            Say(!saved ? "Could not save the setting; nothing changed."
+                : on ? "Glance will use the USB display again. The checks below now look for it."
+                : "OK, no USB display: Glance shows your theme on-screen only, and no driver is needed. You can change this here or in the tray menu (Use USB display).");
+            await RefreshAsync();
         };
         return b;
     }
