@@ -61,12 +61,6 @@ internal sealed class OutputHost : IDisposable
     /// <summary>True while the widget's window exists.</summary>
     public bool WidgetShown => _widget.IsShown;
 
-    private volatile bool _widgetShownMirror;
-
-    /// <summary><see cref="WidgetShown"/> as last set on the UI thread, for the control pipe's thread, which never waits for the UI
-    /// thread (review L1: <c>WIDGET_MOVE</c> answers from the window, not from the settings).</summary>
-    public bool WidgetShownForOtherThreads => _widgetShownMirror;
-
     /// <summary>True while the screen display's window exists.</summary>
     public bool ScreenShown => _screen.IsShown;
 
@@ -84,7 +78,6 @@ internal sealed class OutputHost : IDisposable
         var theme = _theme();
         var monitors = Monitors();
         _widget.Apply(plan.Widget, monitors, (theme.Width, theme.Height));
-        _widgetShownMirror = _widget.IsShown;   // only Apply creates or closes the window
         // a screen display opened at the tray's start (sign-in) does not take the focus; one the user switches on later does
         _screen.Apply(plan.Screen, monitors, (theme.Width, theme.Height), activate: _applied);
         _applied = true;
@@ -224,7 +217,6 @@ internal sealed class OutputHost : IDisposable
         _moveTimeout.Stop();
         FlushSave();
         FlushScreenSave();
-        _widgetShownMirror = false;
         _widget.Dispose();
         _screen.Dispose();
         _saveDelay.Dispose();

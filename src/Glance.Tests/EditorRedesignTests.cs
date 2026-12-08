@@ -238,14 +238,21 @@ public class EditorRedesignTests
 
     // ---- tray commands for the widget ---------------------------------------------------------------------------------
 
+    // The editor's Move widget and Reset position buttons are gone (the tray icon's menu keeps both), and so are their commands.
+    // An editor from before that change still sends them: the tray must answer with an error, never throw or act.
     [Theory]
-    [InlineData("WIDGET_MOVE", ControlVerb.WidgetMove)]
-    [InlineData("widget_reset", ControlVerb.WidgetReset)]
-    public void Widget_commands_have_wire_words(string line, ControlVerb verb)
+    [InlineData("WIDGET_MOVE")]
+    [InlineData("widget_reset")]
+    public void The_removed_widget_commands_are_unknown(string line)
     {
-        Assert.True(ControlCommand.TryParse(line, out var cmd, out _));
-        Assert.Equal(verb, cmd!.Verb);
-        Assert.Equal(line.ToUpperInvariant(), cmd.Encode());
+        Assert.False(ControlCommand.TryParse(line, out var cmd, out var error));
+        Assert.Null(cmd);
+        Assert.Equal("unknown command", error);
+
+        using var host = new TrayLiveHost(new object(), () => { }, _ => { }, tick: TimeSpan.FromHours(1));
+        bool reachedTray = false;
+        Assert.Equal("ERR unknown command", host.ExecuteLine(line, 1, _ => { reachedTray = true; return "OK"; }));
+        Assert.False(reachedTray);
     }
 }
 
