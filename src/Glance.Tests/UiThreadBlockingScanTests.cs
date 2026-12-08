@@ -56,6 +56,7 @@ public class UiThreadBlockingScanTests
         new("tray-exe-search", Editor, @"AppPaths\.Find\w*\(", "searches the disk for the tray app, in a development build also the build output (nit)"),
         new("tray-gate-lock", Tray, @"\block\s*\(\s*_gate\s*\)", "waits for the display check, which holds _gate for up to 18 s while a transfer is stuck (L2)"),
         new("settings-file", Both, @"AppSettings\.(Update|ReadLcdEnabled)\(|\.SaveKeepingOutputs\(", "reads settings.json (a locked file is retried for up to a second, a damaged one is moved aside) and may rewrite it"),
+        new("pump-stop", Both, @"\b\w*[Pp]ump\.(Stop|Dispose)\(", "waits for a FramePump's frame (up to 2 s); a UI host uses RequestStop, and its sink may be waiting for this thread"),
     };
 
 
