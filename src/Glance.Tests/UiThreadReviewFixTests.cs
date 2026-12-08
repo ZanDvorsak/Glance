@@ -75,6 +75,10 @@ public class UiThreadReviewFixTests
         Assert.Contains("ReleaseOnExit(_displayWork)", closing);
         Assert.DoesNotContain("_display.Current is not null", closing);
         Assert.Matches(new Regex(@"_displayWork\.Run\(\s*_hub\.Dispose\s*\)"), closing);   // after the blank, never under an open
+        // CR3: the virtual display's pump reads the sensors too; it is stopped on the same queue, before the hub goes
+        int stopPump = closing.IndexOf("FramePump.StopAll(", StringComparison.Ordinal);
+        Assert.True(stopPump >= 0 && stopPump < closing.IndexOf("_hub.Dispose", StringComparison.Ordinal),
+            "MainWindow's Closing must stop the virtual display's pump before it disposes the sensors");
     }
 
     // ---- L1: fire-and-forget work is observed ----

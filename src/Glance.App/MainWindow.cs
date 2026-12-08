@@ -202,8 +202,10 @@ public sealed class MainWindow : Window
             PendingTrayClose = Task.Run(() => RunnerClient.CloseLink(TrayCloseBudget));
             if (OperatingSystem.IsWindows()) _powerWatcher?.Dispose();
             _renderer.Dispose();
-            var virtualPump = _virtual?.Pump;   // its thread reads the sensors: stopped (bounded) before they go
-            Observe(_displayWork.Run(() => { if (virtualPump is not null) FramePump.StopAll(new[] { virtualPump }, TimeSpan.FromSeconds(1)); _hub.Dispose(); }), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
+            // the virtual display's pump reads the sensors on its own thread: stopped (bounded) on the same ordered queue, before they go
+            if (_virtual?.Pump is { } virtualPump)
+                Observe(_displayWork.Run(() => { FramePump.StopAll(new[] { virtualPump }, TimeSpan.FromSeconds(1)); }), "Could not stop the virtual display");
+            Observe(_displayWork.Run(_hub.Dispose), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
             // off the UI thread (it reads the file first: the tray app may have changed Outputs, and this copy must not undo
             // that); Program waits for it with the exit blank (review L1)
             PendingSettingsSave = Task.Run(() => _settings.SaveKeepingOutputs());
