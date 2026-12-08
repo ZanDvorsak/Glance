@@ -51,13 +51,17 @@ internal sealed class CountingRenderer : IPageRenderer
     public Func<Exception?>? Fail;
     public int DelayMs;
 
-    public void Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page)
+    /// <summary>What Render says the frame needs; null: what the real renderer says.</summary>
+    public RedrawHint? Hint;
+
+    public RedrawHint Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page)
     {
         Thread = Environment.CurrentManagedThreadId;
         Interlocked.Increment(ref Renders);
         if (DelayMs > 0) System.Threading.Thread.Sleep(DelayMs);
         if (Fail?.Invoke() is { } e) throw e;
-        _inner.Render(canvas, theme, sensors, page);
+        var inner = _inner.Render(canvas, theme, sensors, page);
+        return Hint ?? inner;
     }
 
     public void Dispose() { Interlocked.Increment(ref Disposes); _inner.Dispose(); }
@@ -147,7 +151,7 @@ public class FramePumpTests
         {
             pump.Start();
             Assert.True(sink.WaitFor(1));
-            Assert.True(Eventually(() => pump.RendersAttempted >= 5));
+            Thread.Sleep(50);   // 5 ticks: nothing changed, so nothing new is drawn or presented (RenderGateTests)
             Assert.Equal(1, sink.Count);
             sensors.Snapshot = new[] { new SensorInfo("/cpu/load", "CPU", "Load", "Load", 90, "%") };
             Assert.True(sink.WaitFor(2));

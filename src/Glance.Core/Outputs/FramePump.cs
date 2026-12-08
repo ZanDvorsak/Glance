@@ -52,24 +52,32 @@ public sealed record PumpTiming(int TickMs = 100, int ForcedRefreshMs = 10_000, 
 /// <summary>Draws one theme page into a canvas. One per pump; the pump creates it on its own thread and disposes it once.</summary>
 internal interface IPageRenderer : IDisposable
 {
-    void Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page);
+    /// <summary>Draws the page and says what the frame needs to stay current (<see cref="RedrawHint"/>).</summary>
+    RedrawHint Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page);
 }
 
 /// <summary>The production renderer: a <see cref="ThemeRenderer"/> of the pump's own (its caches are per instance).</summary>
 internal sealed class ThemePageRenderer : IPageRenderer
 {
     private readonly ThemeRenderer _renderer = new();
-    public void Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page) => _renderer.Render(canvas, theme, sensors, null, page);
+    public RedrawHint Render(SKCanvas canvas, Theme theme, ISensorSource sensors, ThemePage page)
+    {
+        _renderer.Render(canvas, theme, sensors, null, page);
+        return _renderer.LastRedrawHint;
+    }
     public void Dispose() => _renderer.Dispose();
 }
 
 /// <summary>
-/// The render loop for on-screen outputs (desktop widget, screen display), apart from the USB <see cref="DisplayPusher"/>:
-/// any size, BGRA, no USB. One dedicated thread and one renderer per pump. Each tick it reads the theme and the target
-/// size, draws the current page fitted into the target (<see cref="FitPolicy"/>, scaled on the canvas so text stays crisp,
-/// black bars), and presents the frame unless it is identical to the last one (a forced refresh every
-/// <see cref="PumpTiming.ForcedRefreshMs"/> presents it anyway). Hosts set <see cref="Visible"/> false while their window is
-/// minimised or Windows sleeps: nothing is rendered then. Never blocks its caller: <see cref="Stop"/> is bounded.
+/// The render loop for on-screen outputs (desktop widget, screen display, the editor's virtual display), apart from the
+/// USB <see cref="DisplayPusher"/>: any size, BGRA, no USB. One dedicated thread and one renderer per pump. Each tick it
+/// reads the theme, the sensor snapshot, the page and the target size; it draws only when <see cref="RenderGate"/> says one
+/// of them changed, the last frame animates or shows the time, or a forced refresh is due (review L4 of CR1: a static theme
+/// at 4K was drawn and hashed 10 times a second). A drawn frame is the current page fitted into the target
+/// (<see cref="FitPolicy"/>, scaled on the canvas so text stays crisp, black bars), presented unless its pixels equal the
+/// last one's (the hash is the fallback; a forced refresh every <see cref="PumpTiming.ForcedRefreshMs"/> presents anyway).
+/// Hosts set <see cref="Visible"/> false while their window is minimised, covered or Windows sleeps: nothing is rendered
+/// then. Never blocks its caller: <see cref="Stop"/> is bounded.
 /// </summary>
 public sealed class FramePump : IDisposable
 {
@@ -85,6 +93,8 @@ public sealed class FramePump : IDisposable
     private readonly IFrameSink _sink;
     private readonly PumpTiming _timing;
     private readonly Func<IPageRenderer> _newRenderer;
+    private readonly Func<long>? _themeVersion;
+    private readonly RenderGate _gate;
     private readonly AutoResetEvent _wake = new(false);
     private readonly object _lifecycle = new();
     private Thread? _thread;
@@ -98,11 +108,15 @@ public sealed class FramePump : IDisposable
     /// <param name="theme">The theme to show, read every tick (null: nothing to draw, the last frame stays).</param>
     /// <param name="sensors">Shared, read only (a <see cref="SensorHub"/> keeps itself up to date).</param>
     /// <param name="targetSize">The output's size in physical pixels, read every tick; a change reallocates the frame.</param>
-    public FramePump(Func<Theme?> theme, ISensorSource sensors, Func<(int W, int H)> targetSize, IFrameSink sink, PumpTiming? timing = null)
-        : this(theme, sensors, targetSize, sink, timing, static () => new ThemePageRenderer()) { }
+    /// <param name="themeVersion">
+    /// For a theme that is edited in place (the editor's): a number that changes with every edit. Without it a theme counts as
+    /// changed only when <paramref name="theme"/> returns another object (the tray app: a reload or the editor's next live theme).
+    /// </param>
+    public FramePump(Func<Theme?> theme, ISensorSource sensors, Func<(int W, int H)> targetSize, IFrameSink sink, PumpTiming? timing = null, Func<long>? themeVersion = null)
+        : this(theme, sensors, targetSize, sink, timing, static () => new ThemePageRenderer(), themeVersion) { }
 
     /// <summary>Tests pass their own renderer factory (to count, fail or slow down rendering).</summary>
-    internal FramePump(Func<Theme?> theme, ISensorSource sensors, Func<(int W, int H)> targetSize, IFrameSink sink, PumpTiming? timing, Func<IPageRenderer> newRenderer)
+    internal FramePump(Func<Theme?> theme, ISensorSource sensors, Func<(int W, int H)> targetSize, IFrameSink sink, PumpTiming? timing, Func<IPageRenderer> newRenderer, Func<long>? themeVersion = null)
     {
         _theme = theme ?? throw new ArgumentNullException(nameof(theme));
         _sensors = sensors ?? throw new ArgumentNullException(nameof(sensors));
@@ -110,6 +124,8 @@ public sealed class FramePump : IDisposable
         _sink = sink ?? throw new ArgumentNullException(nameof(sink));
         _timing = timing ?? PumpTiming.Default;
         _newRenderer = newRenderer;
+        _themeVersion = themeVersion;
+        _gate = new RenderGate(_timing.ForcedRefreshMs);
     }
 
     /// <summary>False stops rendering (minimised window, Windows asleep); true renders and presents at once.</summary>
@@ -153,8 +169,14 @@ public sealed class FramePump : IDisposable
     /// <summary>Previous page now (restarts its timer).</summary>
     public void Prev() { Interlocked.Decrement(ref _step); Wake(); }
 
-    /// <summary>Render now instead of at the next tick (a new theme, a moved window). Changed frames only, as always.</summary>
+    /// <summary>Render now instead of at the next tick, even if nothing seems to have changed (a moved window). Changed frames only are presented, as always.</summary>
     public void Wake()
+    {
+        _gate.Force();
+        WakeLoop();
+    }
+
+    private void WakeLoop()
     {
         try { _wake.Set(); } catch (ObjectDisposedException) { /* stopped */ }
     }
@@ -186,7 +208,7 @@ public sealed class FramePump : IDisposable
             _stopping = true;
             thread = _thread;
         }
-        Wake();
+        WakeLoop();
         if (thread is null) { DisposeWake(); return true; }   // never started: nothing else will release the event
         if (thread == Thread.CurrentThread) return false;     // a sink that stops its own pump: the loop ends after this frame
         return thread.Join(timeout);                          // the loop releases its renderer and the event on its way out
@@ -274,7 +296,7 @@ public sealed class FramePump : IDisposable
             long frameStart = clock.ElapsedMilliseconds;
             int wait = _timing.TickMs;
 
-            if (_visibleChanged) { _visibleChanged = false; havePresented = false; }   // shown again: present the next frame whatever it is
+            if (_visibleChanged) { _visibleChanged = false; havePresented = false; _gate.Force(); }   // shown again: draw and present the next frame whatever it is
             if (_visible)
             {
                 try
@@ -293,11 +315,13 @@ public sealed class FramePump : IDisposable
                 catch (InvalidOperationException ex) when (ex is not ObjectDisposedException && ++invalidOps < _timing.InvalidOperationLimit)
                 {
                     /* the theme was edited mid-frame; try again next tick. Repeating every frame falls through to the report below. */
+                    _gate.Failed();
                 }
                 catch (Exception ex)
                 {
                     LastRenderError = Describe(ex);
                     wait = Math.Max(wait, _timing.ErrorBackoffMs);
+                    _gate.Failed();
                 }
             }
 
@@ -306,13 +330,18 @@ public sealed class FramePump : IDisposable
         }
     }
 
-    /// <summary>Draws the current page; null when there is nothing to draw (no theme, no pages, an empty target).</summary>
+    /// <summary>
+    /// Draws the current page when <see cref="RenderGate"/> says it is due; null when there is nothing to draw (no theme, no
+    /// pages, an empty target) or nothing changed since the last frame.
+    /// </summary>
     private SKBitmap? RenderFrame(IPageRenderer renderer, ref SKBitmap? bitmap, long now, ref long pageSince, ref long? noPagesSince)
     {
         var (w, h) = _targetSize();
         if (w <= 0 || h <= 0) return null;
         (w, h) = RenderSize(w, h);
         if (_theme() is not { } theme) return null;
+        long version = _themeVersion?.Invoke() ?? 0;
+        var snapshot = _sensors.Snapshot;
 
         var pages = DisplayPusher.StablePages(theme);
         if (pages.Length == 0)
@@ -326,6 +355,10 @@ public sealed class FramePump : IDisposable
         _pageIndex = DisplayPusher.NextPageIndex(pages, theme.AutoRotate, _pageIndex, ref pageSince, now, _pinned, Interlocked.Exchange(ref _step, 0));
         var page = pages[Math.Clamp(_pageIndex, 0, pages.Length - 1)];
 
+        var inputs = new RenderInputs(theme, version, snapshot, _pageIndex, w, h);
+        long wall = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+        if (!_gate.Due(inputs, now, wall)) return null;
+
         if (bitmap is null || bitmap.Width != w || bitmap.Height != h)
         {
             bitmap?.Dispose();
@@ -335,6 +368,7 @@ public sealed class FramePump : IDisposable
         }
 
         Interlocked.Increment(ref _rendersAttempted);
+        RedrawHint hint;
         using (var canvas = new SKCanvas(bitmap))
         {
             canvas.Clear(SKColors.Black);
@@ -344,9 +378,10 @@ public sealed class FramePump : IDisposable
             canvas.Translate(fit.OffsetX, fit.OffsetY);
             canvas.Scale(fit.Scale, fit.Scale);   // the renderer draws at the theme's size; Skia scales vectors and text, so they stay sharp
             canvas.ClipRect(new SKRect(0, 0, Math.Max(1, tw), Math.Max(1, th)));
-            try { renderer.Render(canvas, theme, _sensors, page); }
+            try { hint = renderer.Render(canvas, theme, _sensors, page); }
             finally { canvas.Restore(); }
         }
+        _gate.Rendered(inputs, hint, now, wall);
         LastRenderError = null;
         return bitmap;
     }

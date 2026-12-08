@@ -46,6 +46,15 @@ public sealed class ThemeRenderer : IDisposable
     private IReadOnlyList<SensorInfo>? _indexedFor;
     private Dictionary<string, SensorInfo> _index = new();
 
+    /// <summary>
+    /// What the last <see cref="Render"/> needs to stay current without any other change (on-screen outputs draw only then;
+    /// <see cref="Outputs.RenderGate"/>): animated pictures, videos, pictures still settling or a clock with fractions redraw
+    /// every tick; a clock each second; a graph each <see cref="SensorHistory.SampleMs"/>.
+    /// </summary>
+    public RedrawHint LastRedrawHint { get; private set; }
+    private bool _animating;
+    private int _periodMs;
+
     /// <summary>Size of the selection handles in theme pixels.</summary>
     public const float HandleSize = 6;
 
@@ -55,6 +64,7 @@ public sealed class ThemeRenderer : IDisposable
         Index(sensors);
         _theme = theme;
         _pass++;
+        _animating = false; _periodMs = 0;
         NoteRenderTime(Now());
         page ??= theme.ActivePage;
         CollectThemePictures(theme, page);
@@ -69,10 +79,10 @@ public sealed class ThemeRenderer : IDisposable
                 case WidgetKind.Panel: DrawPanel(canvas, w); break;
                 case WidgetKind.Bar: DrawBar(canvas, w); break;
                 case WidgetKind.Gauge: DrawGauge(canvas, w); break;
-                case WidgetKind.Graph: DrawGraph(canvas, w); break;
+                case WidgetKind.Graph: DrawGraph(canvas, w); NotePeriod(SensorHistory.SampleMs); break;
                 case WidgetKind.Image: DrawImage(canvas, theme, w); break;
                 case WidgetKind.Text: DrawText(canvas, w, w.Text); break;
-                case WidgetKind.Clock: DrawText(canvas, w, SafeDate(w.Text)); break;
+                case WidgetKind.Clock: DrawText(canvas, w, SafeDate(w.Text)); NoteClock(w.Text); break;
                 case WidgetKind.Sensor: DrawText(canvas, w, w.Text + FormatValue(w), ColorFor(w, Value(w))); break;
             }
         }
@@ -80,6 +90,9 @@ public sealed class ThemeRenderer : IDisposable
         SettleImages();
         SweepVideos();
         SweepIdle();
+        // a picture waiting to be decoded again at a settled size, or a video waiting for its size to settle, needs more frames
+        if (_pendingVideos.Count > 0 || _images.Values.Any(e => e.Want != default)) _animating = true;
+        LastRedrawHint = new RedrawHint(_animating, _animating ? 0 : _periodMs);
 
         if (selected is not null && selected.Visible)
         {
@@ -164,6 +177,16 @@ public sealed class ThemeRenderer : IDisposable
         if (w.CritAt > 0 && x >= w.CritAt) return Parse(w.CritColor, new SKColor(0xFF, 0x52, 0x52));
         if (w.WarnAt > 0 && x >= w.WarnAt) return Parse(w.WarnColor, new SKColor(0xFF, 0xC1, 0x07));
         return normal;
+    }
+
+    /// <summary>Something on the page changes with time every <paramref name="ms"/>; the shortest period wins.</summary>
+    private void NotePeriod(int ms) => _periodMs = _periodMs == 0 ? ms : Math.Min(_periodMs, ms);
+
+    /// <summary>A clock changes each second; one with fractions of a second (<c>f</c>, <c>F</c>) every frame.</summary>
+    private void NoteClock(string fmt)
+    {
+        if (fmt.Contains('f') || fmt.Contains('F')) _animating = true;
+        else NotePeriod(1000);
     }
 
     private static string SafeDate(string fmt)
@@ -348,6 +371,7 @@ public sealed class ThemeRenderer : IDisposable
 
         if (Ffmpeg.IsVideo(path))
         {
+            _animating = true;   // a video (or its loading note) changes by itself
             lease = GetVideoFrame(path!, (int)Math.Round(w.Width), (int)Math.Round(w.Height), w.Fit, out note);
             img = lease.Image;
             fit = ImageFit.Stretch; // ffmpeg already fitted the frame to the widget box (or to its old size, while it is resized)
@@ -361,6 +385,7 @@ public sealed class ThemeRenderer : IDisposable
             if (LoadImage(path, bw, bh, w.Fit) is { } anim)
             {
                 img = anim.At(_clock.ElapsedMilliseconds);
+                if (anim.IsAnimated) _animating = true;
                 (srcW, srcH) = (anim.SourceWidth, anim.SourceHeight);
             }
         }
