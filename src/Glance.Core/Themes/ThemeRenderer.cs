@@ -955,7 +955,7 @@ public sealed class ThemeRenderer : IDisposable
         _fileFaces.Clear();
     }
 
-    private static SKColor Parse(string s, SKColor fallback) => SKColor.TryParse(s, out var c) ? c : fallback;
+    private static SKColor Parse(string s, SKColor fallback) => ColorText.Parse(s, fallback);   // hex or a colour name (older editor builds saved names)
 
     public void Dispose()
     {
