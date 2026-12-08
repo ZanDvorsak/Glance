@@ -8,7 +8,10 @@ Start the editor with `--dark` or `--light` to force a theme.
   **Show edits live** (this was "Send to display"; the logic is unchanged), then **Show on** with three output buttons.
 - **Show on** (`Views/ShowOnBar.cs`): each output button shows on/off and a short state. Click it for a flyout.
   - USB display: the `LcdEnabled` switch, brightness, "Keep showing the page you are editing", and Turn the display off.
-  - Desktop widget: the on/off switch, the layer, click-through, Move widget and Reset position (new tray commands `WIDGET_MOVE` and `WIDGET_RESET`).
+  - Desktop widget: the on/off switch, the layer and click-through, with a hint that the tray icon's Move widget lets you drag it
+    while click-through is on. The flyout first also had Move widget and Reset position buttons (tray commands `WIDGET_MOVE` and
+    `WIDGET_RESET`); after testing they were removed as pointless (you drag the widget itself), together with the two commands.
+    The tray icon's Desktop widget menu keeps Move widget and Reset position.
   - Full screen: Off, full screen on each monitor, or in a window, plus "Open when Glance starts".
   - Saves go through `AppSettings.Update` on a worker and never send `RELOAD` (the scan test now reads `ShowOnBar.cs`).
     If no tray app answers `STATUS`, turning an output on starts the tray first and waits for it, so `ScreenStartGate` sees the change.
@@ -39,12 +42,12 @@ Start the editor with `--dark` or `--light` to force a theme.
 
 ## Logic moved to Core (tested in `EditorRedesignTests`)
 - `Appearance/AccentPalette` (accent shades, text contrast at least 4.5:1), `Outputs/ShowOnStatus` (button states, status bar lines,
-  whether to start the tray), `Editing/ScreenSizes` (presets, monitor sizes, frame), `RecentThemes`, `UndoManager.HasUnsavedChanges`,
-  `ControlCommand.WidgetMove/WidgetReset`.
+  whether to start the tray), `Editing/ScreenSizes` (presets, monitor sizes, frame), `RecentThemes`, `UndoManager.HasUnsavedChanges`.
+  `WIDGET_MOVE` and `WIDGET_RESET` are tested to be unknown commands now, so an older editor that still sends them gets `ERR unknown command`.
 
 ## Not verified
 - The see-through desktop widget by eye: PrintWindow cannot capture a window drawn with UpdateLayeredWindow, so only its style, size and
   the log were checked.
-- On the real tray app: Move widget, Reset position and starting the tray from a flyout (no tray ran during this work).
+- On the real tray app: starting the tray from a flyout (no tray ran during this work).
 - With a high-contrast theme, on Windows 10 (MDL2 glyphs), and with a screen reader beyond the automation names.
 - Whether the USB display shows edits live after the redesign: the logic is unchanged, but nobody looked at the display.

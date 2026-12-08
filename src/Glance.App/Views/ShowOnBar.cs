@@ -180,11 +180,10 @@ public sealed class ShowOnBar : StackPanel
         var layers = new StackPanel { Spacing = 2 };
         layers.Children.Add(Kit.Text("Layer", "section"));
         foreach (var r in _layer) layers.Children.Add(r);
-        var move = Kit.Button("Move widget", () => TaskObserver.Observe(SendWidgetCommandAsync(ControlCommand.WidgetMove), ex => Say(_widgetMessage, ex.Message)), Glyphs.Move);
-        ToolTip.SetTip(move, "Lifts the widget above other windows so you can drag it, also with click-through on.");
-        var reset = Kit.Button("Reset position", () => TaskObserver.Observe(SendWidgetCommandAsync(ControlCommand.WidgetReset), ex => Say(_widgetMessage, ex.Message)), Glyphs.Reset);
-        ToolTip.SetTip(reset, "Puts the widget in the middle of the main monitor.");
-        return new Control[] { layers, _clickThrough, new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.S2, Children = { move, reset } } };
+        // with click-through on the widget cannot be grabbed: the tray icon's Move widget lifts it until the next drag ends
+        var clickThroughHint = Kit.Text("With click-through on, pick Move widget in the tray icon's Desktop widget menu, then drag the widget.", "hint");
+        var clickThrough = new StackPanel { Spacing = 2, Children = { _clickThrough, clickThroughHint } };
+        return new Control[] { layers, clickThrough };
     }
 
     private IEnumerable<Control> ScreenBody()
@@ -329,20 +328,6 @@ public sealed class ShowOnBar : StackPanel
             Thread.Sleep(500);
         }
         return state;
-    }
-
-    /// <summary>Move widget / Reset position: commands to the tray app (it owns the widget's window).</summary>
-    private async Task SendWidgetCommandAsync(ControlCommand command)
-    {
-        _widgetMessage.IsVisible = false;
-        if (_tray() != TrayState.Answering) { Say(_widgetMessage, "The tray app is not running. Turn the widget on first."); return; }
-        var reply = await RunnerClient.SendAsync(command);
-        if (reply == ControlCommand.WidgetOffReply)   // the tray answers from its window (review L1): on in the settings can still mean "not shown yet"
-            Say(_widgetMessage, _outputs.Value.Widget.Enabled ? "The widget is not on the screen yet. Try again in a moment." : "Turn the widget on first.");
-        else if (reply is null) Say(_widgetMessage, "The tray app did not answer. Try again in a moment.");
-        else if (!reply.StartsWith("OK", StringComparison.Ordinal))
-            Say(_widgetMessage, "This tray app is older than the editor. Use the tray icon's menu: Desktop widget > " + (command == ControlCommand.WidgetMove ? "Move widget." : "Reset position."));
-        else if (command == ControlCommand.WidgetMove) Say(_widgetMessage, "Drag the widget to its new place now.");
     }
 
     // ---- one output button ------------------------------------------------------------------------------------------
