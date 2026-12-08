@@ -55,7 +55,7 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
   mid-edit retry, sink error, no theme/pages/empty target, pages, bounded stop + single dispose, never-started, two pumps, real renderer at
   1920x1280, `UiLikeContext` (nothing posted). Mutation check: presenting every frame / ignoring `Visible` fails 3 tests.
 - Guard: new `UiThreadBlockingScanTests` rule `settings-update` (`AppSettings.Update` never on a UI thread).
-- Full suite: 1071 passed, 3 runs.
+- Full suite: 1071 passed, 3 runs. After the review fixes: 1096 passed, 3 runs (`NoLcdReviewFixTests`, `FramePumpReviewFixTests`; `TrayUsbRules` holds the tray's USB rules).
 
 ## Not verified here (needs hands/eyes)
 
@@ -65,7 +65,10 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 
 ## Known limits / for CR2-CR3
 
-- `SaveKeepingOutputs` reads settings.json on the editor's UI thread, as the editor's existing `Save()` writes it there (pre-existing pattern).
+- The editor saves settings with `SaveKeepingOutputs` in `Task.Run` (review L1); its setup check reads `LcdEnabled` from disk (review M1).
 - Two programs calling `Update` at the same instant: last writer wins (small window).
 - `Screen.StartAtSignIn` is stored but not in `OutputPlan` yet (CR3 decides how sign-in start is known).
 - The editor's own "Send to display" (no tray running) still opens USB when asked; no-LCD mode only stops automatic USB use.
+- **Pump cost (review L4, for CR3):** every 100 ms the pump renders and hashes the whole target even when nothing changed (4K is ~33 MB, 10 times a second). Measure CPU in CR3; if high, tick slower for large targets or skip rendering while the sensor snapshot and theme are unchanged.
+- **Lenient settings are enums only:** a wrong type for a bool or number (`"LcdEnabled": "no"`) still moves the whole settings.json aside as WrongContent.
+- **UI hosts stop pumps with `RequestStop()`** (never waits); a sink must not `Invoke` onto the thread that stops the pump.

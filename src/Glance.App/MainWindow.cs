@@ -201,7 +201,9 @@ public sealed class MainWindow : Window
             if (OperatingSystem.IsWindows()) _powerWatcher?.Dispose();
             _renderer.Dispose();
             Observe(_displayWork.Run(_hub.Dispose), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
-            _settings.SaveKeepingOutputs();   // the tray app may have changed Outputs meanwhile; this copy must not undo it
+            // off the UI thread (it reads the file first: the tray app may have changed Outputs, and this copy must not undo
+            // that); Program waits for it with the exit blank (review L1)
+            PendingSettingsSave = Task.Run(() => _settings.SaveKeepingOutputs());
         };
         StartPowerWatcher();   // blank the display at shutdown, sign-out and sleep while the editor drives it
     }
@@ -959,7 +961,7 @@ public sealed class MainWindow : Window
         if (job.ChangedWhileSaving) { _commitTimer.Stop(); CommitNow(); }
         UpdateUndoButtons();
         _themePath = path; _settings.LastTheme = path;
-        var settingsSaved = _settings.SaveKeepingOutputs();
+        var settingsSaved = await Task.Run(() => _settings.SaveKeepingOutputs());   // reads and writes settings.json (review L1)
         _status.Text = "Saved " + path + (job.Moved ? " (undo history cleared: the theme now lives in a new folder)" : "")
                        + (job.ChangedWhileSaving ? "  Changes made while saving are not in the file yet; save again to keep them." : "")
                        + (settingsSaved ? "" : SettingsNotSavedNote());
@@ -1057,7 +1059,7 @@ public sealed class MainWindow : Window
                 });
                 SetTheme(res.Theme, themeFile);
                 _settings.LastTheme = themeFile;
-                var settingsSaved = _settings.SaveKeepingOutputs();
+                var settingsSaved = await Task.Run(() => _settings.SaveKeepingOutputs());
                 _status.Text = $"Imported {name} - saved to {folder}" + (settingsSaved ? "" : SettingsNotSavedNote());
             }
         }
@@ -1157,7 +1159,7 @@ public sealed class MainWindow : Window
     /// <summary>Asks the Service Control Manager and lists processes; the sensor hub is safe to read from any thread.</summary>
     [WorkerThread]
     private SetupContext CurrentSetupContext() => new(_hub.FromService, _hub.Snapshot.Count, Glance.Core.Service.ServiceControl.Query(), RunnerClient.Probe() == TrayState.Answering,
-        _settings.Outputs.LcdEnabled);
+        AppSettings.ReadLcdEnabled(fallback: _settings.Outputs.LcdEnabled));   // as the file says now: the tray menu may have changed it (review M1)
 
     private void OpenSetupCheck()
     {
@@ -1187,7 +1189,8 @@ public sealed class MainWindow : Window
         await Task.Delay(2500);   // let sensors and the runner connection settle first
         var results = await Task.Run(() => SetupChecks.Run(CurrentSetupContext()));
         if (!SetupChecks.NeedsAttention(results)) return;
-        _settings.SetupCheckShown = true; _settings.SaveKeepingOutputs();
+        _settings.SetupCheckShown = true;
+        await Task.Run(() => _settings.SaveKeepingOutputs());
         OpenSetupCheck();
     }
 
@@ -1775,6 +1778,9 @@ public sealed class MainWindow : Window
     /// <summary>The last commands to the tray app (LIVE_CLEAR) while the window closed; waited for like <see cref="PendingExitBlank"/>.</summary>
     internal static Task? PendingTrayClose { get; private set; }
 
+    /// <summary>The settings save started while the window closed (off the UI thread); waited for like <see cref="PendingExitBlank"/>.</summary>
+    internal static Task? PendingSettingsSave { get; private set; }
+
     /// <summary>How long the exit waits for the tray app to take the last commands (M5). If it is too slow, the tray still ends the
     /// live preview itself when the editor's connection closes.</summary>
     private static readonly TimeSpan TrayCloseBudget = TimeSpan.FromSeconds(2);
@@ -1782,7 +1788,7 @@ public sealed class MainWindow : Window
     internal static void WaitForExitBlank()
     {
         // both started while the window closed and run side by side: one shared budget, not one after the other
-        var tasks = new[] { PendingExitBlank, PendingTrayClose }.OfType<Task>().ToArray();
+        var tasks = new[] { PendingExitBlank, PendingTrayClose, PendingSettingsSave }.OfType<Task>().ToArray();
         try { Task.WaitAll(tasks, PowerBlank.SessionEndBudget); } catch { /* best effort */ }   // ui-thread-ok: the message loop has ended; bounded
     }
 

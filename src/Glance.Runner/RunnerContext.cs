@@ -6,7 +6,6 @@ using System.Security.Principal;
 using System.Text;
 using Glance.Core.Control;
 using Glance.Core.Display;
-using Glance.Core.Outputs;
 using Glance.Core.Sensors;
 using Glance.Core.Service;
 using Glance.Core.Settings;
@@ -227,14 +226,18 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         lock (_gate)
         {
             // checked before the dead-loop restart below: a dead pusher is never replaced while asleep or after a session end (M2)
-            if (!_power.MayDrive) { PayOwedBlank(); DisposePusher(blank: true, DisplayPusher.QuickStopTimeout); SetStatus(_power.Ended ? "Display off: Windows is ending the session" : "Display off while Windows sleeps"); return; }
-            // paused, or the USB display switched off (no-LCD mode): release it. Switched off, nothing below opens USB,
-            // so a PC without the display is never polled for it.
-            if (!OutputPlan.Decide(_settings, RuntimeFacts.From(_power, _paused)).RunUsb)
+            // the rules are TrayUsbRules (Core, tested): power first, then paused or the USB display switched off (no-LCD mode)
+            switch (TrayUsbRules.Step(_power, _paused, _settings.Outputs.LcdEnabled))
             {
-                DisposePusher();   // blanks it, if one is open: a display that is off should not keep a stale picture
-                SetStatus(_settings.Outputs.LcdEnabled ? "Display paused" : UsbOffStatus);
-                return;
+                case TraySuperviseStep.PowerOff:
+                    PayOwedBlank(); DisposePusher(blank: true, DisplayPusher.QuickStopTimeout); SetStatus(_power.Ended ? "Display off: Windows is ending the session" : "Display off while Windows sleeps");
+                    return;
+                case TraySuperviseStep.Release:
+                    // blanks it, if one is open: a display that is off should not keep a stale picture. Switched off, nothing
+                    // below runs, so a PC without the display is never polled for it.
+                    DisposePusher();
+                    SetStatus(TrayUsbRules.ReleaseStatus(_settings.Outputs.LcdEnabled));
+                    return;
             }
             if (_pusher is null)
             {
@@ -280,7 +283,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     object ITrayDisplayOwner.Gate => _gate;
     DisplayPowerPolicy ITrayDisplayOwner.Power => _power;
     /// <summary>Paused, or the USB display switched off: either way a display that finishes opening is not wanted (it is blanked and closed).</summary>
-    bool ITrayDisplayOwner.Paused => _paused || !_settings.Outputs.LcdEnabled;
+    bool ITrayDisplayOwner.Paused => !TrayUsbRules.WantsOpenedDisplay(_paused, _settings.Outputs.LcdEnabled);
     bool ITrayDisplayOwner.HasPusher => _pusher is not null;
     void ITrayDisplayOwner.Adopt(DisplayPusher pusher)
     {
@@ -357,15 +360,20 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     [WorkerThread]
     private void PayOwedBlank()
     {
-        if (!_blankOwed) return;
+        var closing = _closingPusher is { IsClosed: false } c ? c : null;
+        var action = TrayUsbRules.PayOwedBlank(_blankOwed, _pusher is not null, closing is not null, _settings.Outputs.LcdEnabled);   // no USB at all in no-LCD mode
         _blankOwed = false;
-        if (_pusher is not null) DisposePusher(blank: true, DisplayPusher.QuickStopTimeout);
-        else if (_closingPusher is { IsClosed: false } closing)
+        switch (action)
         {
-            closing.Stop(blank: true, TimeSpan.Zero);   // ui-thread-ok: a zero timeout never waits. Asks its loop to blank as well when it lets go (it may have been stopped without)
-            Log("The display is still finishing its last transfer; its loop blanks it when it lets go");
+            case OwedBlankAction.StopPusher: DisposePusher(blank: true, DisplayPusher.QuickStopTimeout); break;
+            case OwedBlankAction.StopClosingPusher:
+                closing!.Stop(blank: true, TimeSpan.Zero);   // ui-thread-ok: a zero timeout never waits. Asks its loop to blank as well when it lets go (it may have been stopped without)
+                Log("The display is still finishing its last transfer; its loop blanks it when it lets go");
+                break;
+            case OwedBlankAction.BlankDirect:
+                if (DisplayConnector.TryBlank() is { } err) Log("Could not blank the display after a power event: " + err);
+                break;
         }
-        else if (_settings.Outputs.LcdEnabled && DisplayConnector.TryBlank() is { } err) Log("Could not blank the display after a power event: " + err);   // no USB at all in no-LCD mode
     }
 
     /// <summary>Supervisor tick: if Windows never sent the wake-up notice, do not stay dark for good.</summary>
@@ -386,13 +394,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             {
                 var status = DisplayConnector.ServiceStatus();
                 if (status is not null) _ui.BeginInvoke(MoveToServiceIfOnUsb);
-                _serviceText = status is { } s ? "running, " + s
-                    : ServiceControl.Query() switch
-                    {
-                        ServiceState.NotInstalled => "not installed (basic sensors, display over USB)",
-                        ServiceState.Running => "running, but not answering",
-                        _ => "not running (basic sensors, display over USB)",
-                    };
+                _serviceText = TrayUsbRules.ServiceText(status, () => ServiceControl.Query(), _settings.Outputs.LcdEnabled);
             }
             catch (Exception ex) { _serviceText = "unknown (" + ex.Message + ")"; }
             finally { Volatile.Write(ref _serviceCheckRunning, 0); }
@@ -431,7 +433,6 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         if (_power.Handle(PowerEvent.Resume) == PowerAction.Reopen) Log("Cleared a sleep state that Windows never ended");
     }
 
-    private const string UsbOffStatus = "USB display off: on-screen only (tick Use USB display to use one)";
 
     /// <summary>
     /// Tray menu "Use USB display": saves settings <c>Outputs.LcdEnabled</c> off the UI thread (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>

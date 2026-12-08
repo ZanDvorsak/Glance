@@ -151,8 +151,9 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   the default (`LenientEnumConverter`). `Outputs` is written only with `AppSettings.Update` (read-modify-write, worker thread); the editor
   saves its long-lived copy with `SaveKeepingOutputs()` so it never undoes the tray's change.
 - **No-LCD mode** (`LcdEnabled=false`): the setup check's display row is Info, not a Zadig problem, and probes nothing; every display problem
-  offers "I don't have a Glance USB display". The tray decides with `OutputPlan.Decide(settings, RuntimeFacts.From(power, paused)).RunUsb`
-  and never opens USB when it is false; its menu has **Use USB display**. Paused releases only the USB display.
+  offers "I don't have a Glance USB display". The tray applies `TrayUsbRules` (Core, tested: step, owed blank, opened display, service row),
+  which use `OutputPlan.RunUsb`, and never opens USB when it is off; its menu has **Use USB display**. Paused releases only the USB display.
+  The editor's setup check reads `LcdEnabled` from disk (`AppSettings.ReadLcdEnabled`) and saves settings off the UI thread.
 
 ## The display (read `docs/PROTOCOL.md`)
 
@@ -193,7 +194,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   It keeps per-instance caches (images, video processes, graph history), so create one per consumer and dispose it.
 - **On-screen outputs** (`Glance.Core.Outputs`, pure and tested): `MonitorMath` (placement <-> screen rects, gone monitor -> primary, clamped
   to the work area), `FitPolicy` (uniform scale + centring), `OutputPlan` (which outputs run), and `FramePump` + `IFrameSink`: a hardware-free
-  render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`). The USB
+  render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`; UI hosts use the non-blocking `RequestStop`). The USB
   `DisplayPusher` stays separate. The desktop widget (CR2) and screen display (CR3) will host pumps in the tray app.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
@@ -242,7 +243,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 ## Verifying changes
 
 ```powershell
-dotnet test src/Glance.Tests -c Release      # ~1070 tests, about 20 seconds, no hardware or service needed
+dotnet test src/Glance.Tests -c Release      # ~1100 tests, about 20 seconds, no hardware or service needed
 ```
 
 - `src/Glance.Tests` (xUnit) covers the hardware-free logic: page rotation, setup diagnoses, `.glance` import safety, undo,

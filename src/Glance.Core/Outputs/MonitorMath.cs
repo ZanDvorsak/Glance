@@ -96,7 +96,7 @@ public readonly record struct FitResult(float Scale, float OffsetX, float Offset
 public static class FitPolicy
 {
     /// <summary>
-    /// The largest uniform scale at which the theme fits the target, and the offset that centres it. A theme size of 0 or
+    /// The largest uniform scale at which the theme fits the target, and the offset (whole pixels) that centres it. A theme size of 0 or
     /// less counts as 1 pixel (no division by zero); a target of 0 or less gives scale 0 (nothing to draw).
     /// </summary>
     public static FitResult Compute((int W, int H) theme, (int W, int H) target)
@@ -104,6 +104,7 @@ public static class FitPolicy
         if (target.W <= 0 || target.H <= 0) return new FitResult(0, 0, 0);
         float tw = Math.Max(1, theme.W), th = Math.Max(1, theme.H);
         float s = Math.Min(target.W / tw, target.H / th);
-        return new FitResult(s, (target.W - tw * s) / 2f, (target.H - th * s) / 2f);
+        // whole-pixel offsets: pictures in the theme land on pixel boundaries and stay sharp (review N1)
+        return new FitResult(s, MathF.Max(0, MathF.Round((target.W - tw * s) / 2f)), MathF.Max(0, MathF.Round((target.H - th * s) / 2f)));
     }
 }

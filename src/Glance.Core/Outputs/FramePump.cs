@@ -29,7 +29,12 @@ public readonly ref struct PumpFrame
 /// <summary>Where a <see cref="FramePump"/> sends its frames (a widget window, a screen window, a test).</summary>
 public interface IFrameSink
 {
-    /// <summary>Called on the pump's render thread. Copy what you keep: the frame is reused once this returns. Do not block for long.</summary>
+    /// <summary>
+    /// Called on the pump's render thread. Copy what you keep: the frame is reused once this returns. Do not block for long,
+    /// and never wait synchronously for the thread that stops the pump (no <c>Control.Invoke</c> / <c>Dispatcher.Invoke</c>
+    /// onto a UI thread that may be closing the window: copy the pixels, then <c>BeginInvoke</c>/<c>Post</c>). UI hosts stop
+    /// with <see cref="FramePump.RequestStop"/>, which never waits.
+    /// </summary>
     void Present(PumpFrame frame);
 }
 
@@ -167,9 +172,10 @@ public sealed class FramePump : IDisposable
     }
 
     /// <summary>
-    /// Asks the loop to end and waits at most <paramref name="timeout"/>. True when it ended (its renderer is disposed);
-    /// false if a frame was still being drawn or presented (the loop ends and disposes its renderer after that frame).
-    /// Safe from any thread but the pump's own, and more than once.
+    /// Asks the loop to end and waits at most <paramref name="timeout"/>. True when it ended (its renderer and event are
+    /// disposed); false if a frame was still being drawn or presented (the loop ends and disposes them after that frame).
+    /// Safe from any thread and more than once; called from the pump's own thread (a sink) it does not wait and returns false.
+    /// A UI thread uses <see cref="RequestStop"/> instead, or a timeout of zero.
     /// </summary>
     public bool Stop(TimeSpan timeout)
     {
@@ -181,14 +187,36 @@ public sealed class FramePump : IDisposable
             thread = _thread;
         }
         Wake();
-        if (thread is null) return true;
-        if (thread == Thread.CurrentThread) return false;   // a sink that stops its own pump: the loop ends after this frame
-        if (!thread.Join(timeout)) return false;
-        _wake.Dispose();   // the loop has ended; a late Wake() is ignored
-        return true;
+        if (thread is null) { DisposeWake(); return true; }   // never started: nothing else will release the event
+        if (thread == Thread.CurrentThread) return false;     // a sink that stops its own pump: the loop ends after this frame
+        return thread.Join(timeout);                          // the loop releases its renderer and the event on its way out
     }
 
+    /// <summary>Stops with <see cref="DefaultStopTimeout"/>: may block up to 2 s. A UI thread uses <see cref="RequestStop"/>.</summary>
     public void Dispose() => Stop(DefaultStopTimeout);
+
+    /// <summary>
+    /// Asks the loop to end and returns at once (review L2): for UI hosts, whose sink may be waiting for their thread. The loop
+    /// finishes its frame, then disposes its renderer, bitmap and event itself. The pump cannot start again.
+    /// </summary>
+    public void RequestStop() => Stop(TimeSpan.Zero);
+
+    private int _wakeDisposed;
+    /// <summary>Tests: the wake-up event has been released.</summary>
+    internal bool WakeHandleDisposed => Volatile.Read(ref _wakeDisposed) != 0;
+
+    private void DisposeWake()
+    {
+        if (Interlocked.Exchange(ref _wakeDisposed, 1) == 0) _wake.Dispose();   // a late Wake() catches ObjectDisposedException
+    }
+
+    /// <summary>The size to render for a target: the target itself, or scaled down by one factor so its longer side is <see cref="MaxSide"/> (same shape; the host stretches it).</summary>
+    internal static (int W, int H) RenderSize(int w, int h)
+    {
+        if (w <= MaxSide && h <= MaxSide) return (w, h);
+        double f = (double)MaxSide / Math.Max(w, h);
+        return (Math.Clamp((int)Math.Round(w * f), 1, MaxSide), Math.Clamp((int)Math.Round(h * f), 1, MaxSide));
+    }
 
     private void Loop()
     {
@@ -208,6 +236,7 @@ public sealed class FramePump : IDisposable
         {
             bitmap?.Dispose();
             try { renderer?.Dispose(); } catch { /* best effort */ }
+            DisposeWake();   // every way out: joined, timed out, or stopped from the sink (review L3)
         }
     }
 
@@ -262,7 +291,7 @@ public sealed class FramePump : IDisposable
     {
         var (w, h) = _targetSize();
         if (w <= 0 || h <= 0) return null;
-        w = Math.Min(w, MaxSide); h = Math.Min(h, MaxSide);
+        (w, h) = RenderSize(w, h);
         if (_theme() is not { } theme) return null;
 
         var pages = DisplayPusher.StablePages(theme);

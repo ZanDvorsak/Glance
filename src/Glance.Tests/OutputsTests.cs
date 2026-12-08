@@ -78,6 +78,7 @@ public class OutputSettingsTests : IDisposable
     [InlineData("true")]
     [InlineData("{\"x\":1}")]
     [InlineData("[1,2]")]
+    [InlineData("\"Desktop, TopMost\"")]   // a comma list (review N2): not a value of its own
     public void An_unknown_enum_value_falls_back_to_the_default_instead_of_losing_the_file(string value)
     {
         var s = LoadText("{\"Brightness\":3,\"Outputs\":{\"Widget\":{\"Enabled\":true,\"Layer\":" + value + "},\"Screen\":{\"Mode\":" + value + "}}}");

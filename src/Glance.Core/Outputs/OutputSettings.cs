@@ -100,7 +100,8 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 
 /// <summary>
 /// Reads an enum from a string (any case) or a defined number, and writes it as a string. Anything else (a name from a
-/// newer version, a wrong type) reads as the enum's first value instead of failing the whole settings file.
+/// newer version, a comma list, a wrong type) reads as the enum's first value instead of failing the whole settings file.
+/// Only enums are lenient: a wrong type for a bool or a number (<c>"LcdEnabled": "no"</c>) still makes the file WrongContent.
 /// </summary>
 public sealed class LenientEnumConverter<T> : JsonConverter<T> where T : struct, Enum
 {
@@ -110,7 +111,9 @@ public sealed class LenientEnumConverter<T> : JsonConverter<T> where T : struct,
         {
             case JsonTokenType.String:
                 var text = reader.GetString();
-                return text is not null && !int.TryParse(text, out _) && Enum.TryParse<T>(text, ignoreCase: true, out var named) && Enum.IsDefined(named) ? named : default;
+                // a comma list ("Desktop, TopMost") would parse as the two values or-ed together: not a value of its own
+                return text is not null && !text.Contains(',') && !int.TryParse(text, out _)
+                    && Enum.TryParse<T>(text, ignoreCase: true, out var named) && Enum.IsDefined(named) ? named : default;
             case JsonTokenType.Number:
                 return reader.TryGetInt32(out var n) && Enum.IsDefined(typeof(T), n) ? (T)Enum.ToObject(typeof(T), n) : default;
             default:

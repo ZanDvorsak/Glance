@@ -27,3 +27,15 @@
 6. M1 repro: with the editor open and the tray running, untick **Use USB display** in the tray, then open the editor's setup check. Today it still shows the USB row as if the LCD were on.
 7. First run without hardware: exit the editor, set `"SetupCheckShown": false` and keep `"LcdEnabled": false` in settings.json, unplug the display and start the editor. The setup check should not open by itself, because nothing needs attention. Set `LcdEnabled` back to true: it should open after about 2.5 s.
 8. With the LCD off, sleep and wake the PC, then sign out and back in. `runner.log` should show the power events and no "Could not blank" or open lines.
+
+## Fixes after review
+- **Proof:** `NoLcdReviewFixTests` + `FramePumpReviewFixTests` (and one row in `OutputsTests`, the extended scan rule) were run first against stubs keeping the reviewed behaviour: **18 failed**. After the fixes all pass; full suite 1096/1096 in 3 runs, Release 0 errors, 197 warnings (same as before)
+- **M1 fixed:** `CurrentSetupContext` reads `LcdEnabled` from disk with `AppSettings.ReadLcdEnabled(fallback)` (worker; the editor's copy only when the file cannot be read). Before: the tray's change was not seen; after: seen both ways
+- **L1 fixed:** the 3 editor saves run in `Task.Run`; the closing save is `PendingSettingsSave`, waited for with the exit blank. Scan rule `settings-file` now covers `SaveKeepingOutputs` and `ReadLcdEnabled` (before: 4 hits on the UI thread; after: 0)
+- **L2 fixed:** `FramePump.RequestStop()` never waits; `IFrameSink` says never to `Invoke` onto the stopping thread. Before: 2010 ms with a sink waiting for the host; after: < 500 ms, renderer disposed once
+- **L3 fixed:** the event is disposed in `Loop`'s `finally` and by `Stop` when the pump never started. Before: kept on all 3 paths (never started, timed-out stop, sink stopping its own pump); after: released
+- **L4 deferred to CR3:** noted in the design doc (measure full-screen CPU there)
+- **L5 fixed:** `TrayUsbRules` (Core): `Step`, `ReleaseStatus`, `WantsOpenedDisplay`, `PayOwedBlank`, `ServiceText`; `RunnerContext` only applies them. Tested over every pause/power state, owed blanks, and a real `TrayDisplayOpener` + `FakeDisplay` open that finishes after the LCD was switched off (blanked, closed, not adopted)
+- **N1 fixed:** `RenderSize` scales both axes by one factor (10000x100 -> 8192x82, before 8192x100); fit offsets are whole pixels
+- **N2 fixed:** comma lists read as the default (before `"Desktop, TopMost"` read as TopMost); the bool/number limit is in the converter's doc and the design doc
+- **N3 fixed:** the service row says "on-screen only" instead of "display over USB" when the LCD is off (`TrayUsbRules.ServiceText`)

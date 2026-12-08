@@ -255,6 +255,21 @@ public sealed class AppSettings
         return read.Settings.TrySave(path, log);
     }
 
+    /// <summary>Whether the USB display is on, as settings.json says now (see <see cref="ReadLcdEnabled(string, bool, Action{string}?)"/>).</summary>
+    [Threading.WorkerThread]
+    public static bool ReadLcdEnabled(bool fallback, Action<string>? log = null) => ReadLcdEnabled(FilePath, fallback, log ?? DefaultLog);
+
+    /// <summary>
+    /// <c>Outputs.LcdEnabled</c> as the file says now, for a program that keeps old settings in memory (the editor's setup
+    /// check, review M1: the tray menu may have changed it). <paramref name="fallback"/> when the file is missing or cannot be read.
+    /// </summary>
+    [Threading.WorkerThread]
+    public static bool ReadLcdEnabled(string path, bool fallback, Action<string>? log = null)
+    {
+        var read = Read(path, log);
+        return read.State == SettingsFileState.Loaded ? read.Settings.Outputs.LcdEnabled : fallback;
+    }
+
     /// <summary>Like <see cref="Save()"/>, but keeps the <see cref="Outputs"/> that are on disk (see <see cref="SaveKeepingOutputs(string, Action{string}?)"/>).</summary>
     public bool SaveKeepingOutputs()
     {
