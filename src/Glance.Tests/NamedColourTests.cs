@@ -125,11 +125,18 @@ public class NamedColourTests
         var hits = Directory.EnumerateFiles(app, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
             .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (f, line, i)))
-            .Where(x => Regex.IsMatch(x.line, @"\.Color\.ToString\(\)"))
+            .Where(x => Regex.IsMatch(x.line, @"(\.Color|\bColors\.\w+)\.ToString\(|\{[\w.]*\.Color\}|Convert\.ToString\([\w.]*\.Color\)"))
             .Select(x => $"{Path.GetFileName(x.f)}:{x.i + 1}")
             .ToList();
-        Assert.True(hits.Count == 0, "Color.ToString() used as colour text: " + string.Join(", ", hits));
-        Assert.Contains("ColorText.ToHex(", File.ReadAllText(Path.Combine(app, "Views", "PropertiesPanel.cs")));
+        Assert.True(hits.Count == 0, "A colour turned into text without ColorText.ToHex: " + string.Join(", ", hits));
+
+        // And every value the colour row writes into the theme is ColorText.ToHex(...) (review N1).
+        var panel = File.ReadAllText(Path.Combine(app, "Views", "PropertiesPanel.cs"));
+        var row = Regex.Match(panel, @"void ColorRow\(.*?\n    \}", RegexOptions.Singleline);
+        Assert.True(row.Success, "ColorRow not found in PropertiesPanel.cs");
+        var writes = Regex.Matches(row.Value, @"Set\(prop,\s*(?<value>[^;]*)\);").Select(m => m.Groups["value"].Value.Trim()).ToList();
+        Assert.NotEmpty(writes);
+        Assert.All(writes, v => Assert.StartsWith("ColorText.ToHex(", v));
     }
 
     private static string SourceRoot()
