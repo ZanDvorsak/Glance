@@ -248,3 +248,57 @@ public class EditorRedesignTests
         Assert.Equal(line.ToUpperInvariant(), cmd.Encode());
     }
 }
+
+public class NewWidgetColourTests
+{
+    private static Glance.Core.Themes.Theme ThemeWithBackground(string bg) => new() { BackgroundColor = bg };
+
+    [Theory]
+    [InlineData(Glance.Core.Themes.WidgetKind.Text)]
+    [InlineData(Glance.Core.Themes.WidgetKind.Sensor)]
+    [InlineData(Glance.Core.Themes.WidgetKind.Clock)]
+    public void Text_widgets_added_on_a_white_page_are_black(Glance.Core.Themes.WidgetKind kind)
+    {
+        var t = ThemeWithBackground("#FFFFFFFF");
+        var w = Glance.Core.Themes.Widget.CreateFor(t.ActivePage, t, kind);
+        Assert.Equal("#FF000000", w.Color);
+    }
+
+    [Theory]
+    [InlineData(Glance.Core.Themes.WidgetKind.Text)]
+    [InlineData(Glance.Core.Themes.WidgetKind.Sensor)]
+    [InlineData(Glance.Core.Themes.WidgetKind.Clock)]
+    public void Text_widgets_added_on_a_dark_page_stay_white(Glance.Core.Themes.WidgetKind kind)
+    {
+        var t = ThemeWithBackground("#FF000000");
+        Assert.Equal("#FFFFFFFF", Glance.Core.Themes.Widget.CreateFor(t.ActivePage, t, kind).Color);
+    }
+
+    [Fact]
+    public void The_page_background_wins_over_the_themes()
+    {
+        var t = ThemeWithBackground("#FF000000");
+        t.ActivePage.BackgroundColor = "#FFF5F5F5";
+        Assert.Equal("#FF000000", Glance.Core.Themes.Widget.CreateFor(t.ActivePage, t, Glance.Core.Themes.WidgetKind.Text).Color);
+    }
+
+    [Fact]
+    public void A_gauge_on_a_white_page_gets_black_value_text_and_a_dark_track()
+    {
+        var t = ThemeWithBackground("#FFFFFFFF");
+        var g = Glance.Core.Themes.Widget.CreateFor(t.ActivePage, t, Glance.Core.Themes.WidgetKind.Gauge);
+        Assert.Equal("#FF000000", g.TextColor);
+        Assert.StartsWith("#33000000", g.BackColor);
+        Assert.Equal("#FF40C4FF", g.Color);   // the arc keeps its colour
+    }
+
+    [Theory]
+    [InlineData("#FFFFFFFF", true)]
+    [InlineData("#FFE4E4E4", true)]
+    [InlineData("#FF808080", true)]    // mid grey: black text has more contrast (5.3:1 against 3.9:1)
+    [InlineData("#FF404040", false)]
+    [InlineData("#FF0A0A0A", false)]
+    [InlineData("#00FFFFFF", false)]   // see-through: drawn over black
+    [InlineData("not a colour", false)]
+    public void Light_backgrounds_are_told_apart(string bg, bool light) => Assert.Equal(light, Glance.Core.Themes.Widget.IsLightBackground(bg));
+}

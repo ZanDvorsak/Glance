@@ -732,7 +732,7 @@ public sealed partial class MainWindow : Window
     private async Task AddWidgetAsync(WidgetKind kind)
     {
         var theme = _theme;   // the picker and the size read are awaited: another theme may be opened meanwhile
-        var w = Widget.Create(kind, 30 + theme.Widgets.Count % 8 * 10, 30 + theme.Widgets.Count % 8 * 10);
+        var w = Widget.CreateFor(theme.ActivePage, theme, kind, 30 + theme.Widgets.Count % 8 * 10, 30 + theme.Widgets.Count % 8 * 10);   // black text on a light page
         if (kind == WidgetKind.Image)
         {
             var path = await PickImageAsync();
