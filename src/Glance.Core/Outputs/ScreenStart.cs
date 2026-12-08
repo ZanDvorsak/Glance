@@ -1,7 +1,8 @@
 namespace Glance.Core.Outputs;
 
 /// <summary>
-/// "Start at sign-in" for the screen display (settings <c>Screen.StartAtSignIn</c>). The tray app starts at sign-in, so the
+/// "Open when Glance starts" for the screen display (settings <c>Screen.StartAtSignIn</c>; review N5: it applies to every start of the tray app,
+/// at sign-in, after a restart or an update). The tray app starts at sign-in, so the
 /// rule is about the tray's start: when it is off, a screen display that was on stays closed when the tray starts, until the
 /// user picks a screen option (tray menu, <see cref="Arm"/>) or the screen settings change (the editor, <see cref="Filter"/>).
 /// One per tray run; not thread-safe (the tray's UI thread).
@@ -71,6 +72,23 @@ public static class Occlusion
         return false;
     }
 
+    /// <summary><c>WS_EX_LAYERED</c>: may be (partly) see-through.</summary>
+    public const long ExLayered = 0x00080000;
+    /// <summary><c>WS_EX_TRANSPARENT</c>: click-through, usually an overlay.</summary>
+    public const long ExTransparent = 0x00000020;
+    /// <summary><c>WS_EX_NOREDIRECTIONBITMAP</c>: drawn through DirectComposition, which can be see-through (review L2).</summary>
+    public const long ExNoRedirectionBitmap = 0x00200000;
+
+    /// <summary>
+    /// True when a window above the screen display hides what is under its frame. Anything that may be see-through or is not
+    /// really there counts as not covering: hidden, minimised, cloaked (another virtual desktop, a suspended app) or unknown
+    /// whether cloaked, layered, click-through, DirectComposition, or clipped by a window region (review L2). When unsure the
+    /// display keeps drawing: a wasted frame is better than a frozen screen.
+    /// </summary>
+    public static bool Hides(WindowFacts w) =>
+        w.Visible && !w.Minimized && w.Cloaked == false && !w.HasRegion
+        && (w.ExStyle & (ExLayered | ExTransparent | ExNoRedirectionBitmap)) == 0;
+
     /// <summary>Adds what is left of <paramref name="r"/> outside <paramref name="cut"/> (up to 4 rectangles).</summary>
     private static void Subtract(PixelRect r, PixelRect cut, List<PixelRect> into)
     {
@@ -82,6 +100,22 @@ public static class Occlusion
         if (r.X < ix1) into.Add(new PixelRect(r.X, iy1, ix1 - r.X, iy2 - iy1));                // left
         if (ix2 < r.Right) into.Add(new PixelRect(ix2, iy1, r.Right - ix2, iy2 - iy1));        // right
     }
+}
+
+/// <summary>What <see cref="Occlusion.Hides"/> needs to know about a window above the screen display.</summary>
+/// <param name="Cloaked">DWM's answer; null when it could not be read.</param>
+/// <param name="HasRegion">The window is clipped by a window region (<c>GetWindowRgnBox</c> found one).</param>
+public readonly record struct WindowFacts(bool Visible, bool Minimized, bool? Cloaked, long ExStyle, bool HasRegion);
+
+/// <summary>Whether the screen display draws (pure, so the tray's window only gathers the facts).</summary>
+public static class ScreenVisibility
+{
+    /// <summary>
+    /// Draws only while it can be seen: the plan renders (not asleep), and the window is not minimised, not fully covered, not
+    /// cloaked itself (on another virtual desktop) and the session is not locked (review N5).
+    /// </summary>
+    public static bool Draws(bool planRendering, bool minimized, bool covered, bool selfCloaked, bool sessionLocked) =>
+        planRendering && !minimized && !covered && !selfCloaked && !sessionLocked;
 }
 
 /// <summary>How a monitor is named in the menus ("Full screen on DELL U2720Q (3840 x 2160, main)").</summary>

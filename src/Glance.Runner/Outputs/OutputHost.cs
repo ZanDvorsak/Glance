@@ -64,6 +64,12 @@ internal sealed class OutputHost : IDisposable
     /// <summary>True while the screen display's window exists.</summary>
     public bool ScreenShown => _screen.IsShown;
 
+    /// <summary>The user closed the screen display and the settings have not caught up (the "off" save is on its way or failed).</summary>
+    public bool ScreenHeldClosed => _screen.HeldClosed;
+
+    /// <summary>The user picked the screen display in a menu: open it even if the settings did not change (after a failed "off" save).</summary>
+    public void ReopenScreen() => _screen.Reopen();
+
     /// <summary>Brings the outputs in line with <paramref name="plan"/>, the monitors as they are now and the theme's size.</summary>
     public void Apply(OutputPlan plan)
     {
@@ -118,9 +124,11 @@ internal sealed class OutputHost : IDisposable
         {
             if (_disposed) return;
             _screenSaveDelay.Stop();
-            FlushScreenSave();   // its last place first, so the next window opens there
+            FlushScreenSave();        // its last place first, so the next window opens there
+            _screen.CloseByUser();    // at once, whether or not "off" can be saved (review L1)
             _saveScreen(s => s.Mode = ScreenMode.Off, "Screen display (off)", null);
         };
+        form.Gone += () => { if (!_disposed) _screen.CloseByUser(); };   // closed by Windows (shutdown): drop it, save nothing (review N2)
         form.DpiChangedFullScreen += () => { if (!_disposed) _screen.Reclamp(Monitors()); };
         return form;
     }

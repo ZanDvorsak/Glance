@@ -104,7 +104,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _usbItem.Checked = _settings.Outputs.LcdEnabled;
         _usbItem.Click += (_, _) => SetLcdEnabled(!_usbItem.Checked);
         _screenGate = new ScreenStartGate(_settings.Outputs.Screen);
-        if (!_screenGate.Armed) Log("Screen display: not opened at start (Start at sign-in is off); it opens when picked in the tray menu");
+        if (!_screenGate.Armed) Log("Screen display: not opened at start (\"Open when Glance starts\" is off); it opens when picked in the tray menu");
         _outputs = new OutputHost(_ui, () => Current, _sensors, SaveWidgetPlacement, (change, what, notSaved) => ChangeOutputs(o => change(o.Screen), what, notSaved), Log);
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Glance") { Enabled = false });
@@ -624,7 +624,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     }
 
     /// <summary>
-    /// "Screen display": Off, Full screen on each monitor (by name and resolution), Window, and Start at sign-in. Rebuilt each
+    /// "Screen display": Off, Full screen on each monitor (by name and resolution), Window, and "Open when Glance starts". Rebuilt each
     /// time it opens (monitors come and go). A pick arms the start gate (the user asked for it now) and saves through
     /// <see cref="ChangeOutputs"/>; the screen opens or changes when the save is applied.
     /// </summary>
@@ -638,7 +638,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private void RebuildScreenMenu()
     {
         var s = Volatile.Read(ref _settings).Outputs.Screen;
-        var shown = _screenGate.Shown(s);
+        var shown = _outputs.ScreenHeldClosed ? ScreenMode.Off : _screenGate.Shown(s);   // closed by the user, "off" not saved (yet)
         var monitors = DisplayMonitors.Read();   // a few user32 calls; no waiting
         var current = MonitorMath.Find(s.MonitorId, monitors.Select(m => m.Monitor).ToList());   // a monitor that is gone: where it shows now (the primary)
 
@@ -646,6 +646,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         void Pick(string what, Action<ScreenOutputSettings> change)
         {
             _screenGate.Arm();
+            _outputs.ReopenScreen();
             ChangeOutputs(o => change(o.Screen), "Screen display (" + what + ")");
         }
         items.Add(new ToolStripMenuItem("Off", null, (_, _) => Pick("off", x => x.Mode = ScreenMode.Off)) { Checked = shown == ScreenMode.Off });
@@ -665,11 +666,11 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         });
         items.Add(new ToolStripSeparator());
         bool startAtSignIn = s.StartAtSignIn;
-        items.Add(new ToolStripMenuItem("Start at sign-in", null, (_, _) =>
-            ChangeOutputs(o => o.Screen.StartAtSignIn = !startAtSignIn, "Screen display (start at sign-in " + (startAtSignIn ? "off" : "on") + ")"))
+        items.Add(new ToolStripMenuItem("Open when Glance starts", null, (_, _) =>
+            ChangeOutputs(o => o.Screen.StartAtSignIn = !startAtSignIn, "Screen display (open when Glance starts " + (startAtSignIn ? "off" : "on") + ")"))
         {
             Checked = startAtSignIn,
-            ToolTipText = "Open the screen display when you sign in. Off: it opens only when you pick it here.",
+            ToolTipText = "Open the screen display whenever the tray app starts (at sign-in, after a restart or an update). Off: it opens only when you pick it here.",
         });
         var old = _screenMenu.DropDownItems.Cast<ToolStripItem>().ToList();
         _screenMenu.DropDownItems.Clear();
@@ -700,6 +701,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
                 {
                     Log("Could not save " + what + "; nothing changed");
                     notSaved?.Invoke();
+                    if (what.StartsWith("Screen display", StringComparison.Ordinal))   // review L1: say so (the window itself already closed or changed)
+                        _ui.BeginInvoke(() => _tray.ShowBalloonTip(4000, "Glance", "Could not save " + what + " (settings.json is busy or damaged). Try again from this menu.", ToolTipIcon.Warning));
                 }
                 else if (what.StartsWith("Screen display", StringComparison.Ordinal)) Log(what);
             }

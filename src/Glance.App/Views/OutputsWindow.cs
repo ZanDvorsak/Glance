@@ -11,7 +11,7 @@ namespace Glance.App.Views;
 
 /// <summary>
 /// The on-screen outputs' main options: the desktop widget (settings <c>Outputs.Widget</c>) and the screen display
-/// (<c>Outputs.Screen</c>: off, full screen on a monitor, or a window; start at sign-in). The tray app shows them; this window
+/// (<c>Outputs.Screen</c>: off, full screen on a monitor, or a window; open when Glance starts). The tray app shows them; this window
 /// only writes the settings (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>, off the UI thread, in
 /// order). The tray's folder watcher applies an Outputs-only change within about a second (<see cref="SettingsReload"/>: no
 /// theme read, no USB restart); it sends no <c>RELOAD</c>, which would restart the USB display for every click (review L2).
@@ -25,7 +25,7 @@ public sealed class OutputsWindow : Window
     private readonly ComboBox _layer = new() { ItemsSource = new[] { "On the desktop, behind windows", "A normal window", "Always on top" }, SelectedIndex = 0, MinWidth = 260 };
     private readonly CheckBox _clickThrough = new() { Content = "Click-through: clicks go to what is below the widget" };
     private readonly ComboBox _screen = new() { MinWidth = 330 };
-    private readonly CheckBox _startAtSignIn = new() { Content = "Start at sign-in (off: it opens only when you pick it in the tray menu)" };
+    private readonly CheckBox _startAtSignIn = new() { Content = "Open when Glance starts (sign-in, restart, update; off: only when you pick it)" };
     private readonly TextBlock _tray = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.Parse("#FF9F43")), IsVisible = false };
     private readonly SerialWork _saveWork = new();   // saves in the order they were made

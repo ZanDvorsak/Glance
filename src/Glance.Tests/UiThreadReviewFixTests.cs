@@ -69,6 +69,28 @@ public class UiThreadReviewFixTests
     }
 
     [Fact]
+    public void CR3_L3_every_editor_model_change_bumps_the_theme_version_before_any_early_return()
+    {
+        // the virtual display's pump redraws an in-place edited theme only when this version moves (also during drags)
+        var handler = MethodText(Source("Glance.App", "MainWindow.cs"), "private void OnModelChanged(");
+        int bump = handler.IndexOf("Interlocked.Increment(ref _themeVersion)", StringComparison.Ordinal);
+        int firstReturn = handler.IndexOf("return", StringComparison.Ordinal);
+        Assert.True(bump >= 0, "OnModelChanged must bump _themeVersion");
+        Assert.True(firstReturn < 0 || bump < firstReturn, "the bump must come before OnModelChanged's early return (drags, undo)");
+        Assert.Contains("() => Interlocked.Read(ref _themeVersion)", Source("Glance.App", "MainWindow.cs"));   // and the pump reads it
+    }
+
+    [Fact]
+    public void CR3_L3_the_virtual_display_shows_its_frame_one_to_one_never_stretched()
+    {
+        var src = UiThreadScanner.Sanitize(Source("Glance.App", "VirtualDisplayWindow.cs"));
+        Assert.Contains("Stretch = Stretch.None", src);
+        Assert.Contains("BitmapInterpolationMode.None", src);
+        Assert.DoesNotMatch(new Regex(@"Stretch\.(Uniform|Fill|UniformToFill)"), src);
+        Assert.Contains("RenderScaling", src);   // the target is the client size in physical pixels
+    }
+
+    [Fact]
     public void M1_the_editor_hands_its_exit_blank_to_the_display_queue_and_disposes_the_hub_after_it()
     {
         var closing = MethodText(Source("Glance.App", "MainWindow.cs"), "Closing += ");

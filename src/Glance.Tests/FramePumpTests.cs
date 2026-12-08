@@ -90,6 +90,30 @@ public class FramePumpTests
         return true;
     }
 
+    [Theory]
+    [InlineData(false)]   // any error: back-off, then again
+    [InlineData(true)]    // "collection was modified" (the theme edited mid-frame): again next tick
+    public void CR3_L3_a_frame_that_failed_after_a_good_one_is_drawn_again_though_no_input_changed(bool invalidOperation)
+    {
+        int failures = 0;
+        var theme = Plain();   // one theme: nothing changes between frames
+        var (pump, sink, renderers) = Make(() => theme, () => (48, 32), setup: r => r.Fail = () =>
+            Interlocked.Decrement(ref failures) >= 0 ? (invalidOperation ? new InvalidOperationException("Collection was modified") : new IOException("font file busy")) : null);
+        using (pump)
+        {
+            pump.Start();
+            Assert.True(sink.WaitFor(1));
+            Assert.True(Eventually(() => renderers.Count == 1 && renderers[0].Renders == 1));
+            Thread.Sleep(50);
+            Assert.Equal(1, renderers[0].Renders);   // nothing changed: the gate keeps it idle
+
+            Interlocked.Exchange(ref failures, 1);
+            pump.Wake();   // a forced frame (same inputs) that fails once
+            Assert.True(Eventually(() => renderers[0].Renders >= 3),
+                $"after the failed frame the pump must try again; renders = {renderers[0].Renders} (without RenderGate.Failed it waits for the 60 s refresh)");
+        }
+    }
+
     [Fact]
     public void Frames_come_at_the_requested_size_as_premultiplied_BGRA_with_the_theme_fitted_and_black_bars()
     {

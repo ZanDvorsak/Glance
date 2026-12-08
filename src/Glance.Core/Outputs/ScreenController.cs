@@ -61,6 +61,7 @@ public sealed class ScreenController : IDisposable
     private readonly Func<IScreenView> _create;
     private IScreenView? _view;
     private ScreenPlan? _plan;                 // the plan applied last (with a pending place in it)
+    private ScreenPlan? _closedPlan;           // closed by the user (Esc, the close button, the menu) while the plan still showed it (review L1)
     private ScreenWindowPlace? _pending;       // moved or resized by the user, not seen in a plan yet
     private IReadOnlyList<MonitorInfo> _monitors = Array.Empty<MonitorInfo>();
     private (int W, int H) _themeSize = (1, 1);
@@ -82,6 +83,23 @@ public sealed class ScreenController : IDisposable
     /// <summary>Where the window is (as last placed by this controller or moved by the user); null when it is not shown.</summary>
     public PixelRect? Bounds => _bounds;
 
+    /// <summary>True while the user closed the window and the plan has not caught up yet (the save of "off" is on its way, or failed).</summary>
+    public bool HeldClosed => _closedPlan is not null;
+
+    /// <summary>
+    /// The user closed the screen display (Esc, the close button, its menu, or Windows closed the window): the window goes at
+    /// once, whether or not the "off" setting can be saved (review L1). Plans that still show the same thing keep it closed; a
+    /// plan that is off, or shows something else (another mode or monitor), ends the hold, and so does <see cref="Reopen"/>.
+    /// </summary>
+    public void CloseByUser()
+    {
+        if (_plan is { } shown) _closedPlan = shown;
+        Close();
+    }
+
+    /// <summary>The user picked the screen display again (a menu): the next plan opens it even if it equals the one closed.</summary>
+    public void Reopen() => _closedPlan = null;
+
     /// <summary>A window place the user chose that no plan has carried yet.</summary>
     public ScreenWindowPlace? PendingPlace => _pending;
 
@@ -92,6 +110,12 @@ public sealed class ScreenController : IDisposable
     /// </summary>
     public void Apply(ScreenPlan? plan, IReadOnlyList<MonitorInfo> monitors, (int W, int H) themeSize, bool activate = false)
     {
+        if (_closedPlan is { } closed)
+        {
+            bool same = plan is not null && plan.Mode == closed.Mode && (plan.Mode == ScreenMode.Window || Same(plan.MonitorId, closed.MonitorId));
+            if (same) plan = null;            // the user closed it: stay closed until the plan says off or something new
+            else _closedPlan = null;
+        }
         if (plan is not null && _pending is not null)
         {
             if (plan.Mode != ScreenMode.Window) _pending = null;                              // full screen now: the place was saved with that choice

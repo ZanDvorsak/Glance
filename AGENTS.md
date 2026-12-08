@@ -172,8 +172,9 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   `FullScreen` = borderless on the chosen monitor's full rect (gone -> primary), not topmost; Esc or its menu closes it (saves `Mode=Off`); cursor
   hidden after 3 s. `Window` = sizable, `WindowBounds` monitor-relative, saved 500 ms after a move/resize and kept "pending" like the widget's place.
   F11 toggles (to full screen on the window's monitor). It renders at `ClientSize` in physical pixels (`FitPolicy`, black bars), and stops
-  rendering when minimised, fully covered (`Occlusion`) or asleep. `ScreenStartGate`: at tray start it opens only with `StartAtSignIn`; otherwise
-  when picked (tray menu **Screen display**: Off / Full screen on each monitor / Window / Start at sign-in) or changed from the editor.
+  rendering when minimised, fully covered (`Occlusion.Hides`: see-through windows never cover), cloaked, locked or asleep (`ScreenVisibility`). Esc/close
+  closes it at once (`ScreenController.CloseByUser`, held closed until the plan catches up), then saves `Mode=Off`. `ScreenStartGate`: at tray start it opens only with `StartAtSignIn`; otherwise
+  when picked (tray menu **Screen display**: Off / Full screen on each monitor / Window / "Open when Glance starts") or changed from the editor.
 - **Editor virtual display** (`VirtualDisplayWindow`): a `FramePump` with an Avalonia sink (copy, `Dispatcher.UIThread.Post`, never `Invoke`),
   target = client size x `RenderScaling`, shown 1:1 (`WriteableBitmap` at the window's DPI, `Stretch.None`). It renders the editor's live
   in-memory theme; `MainWindow._themeVersion` is bumped on every model change so the pump redraws, and `Closing` stops the pump (bounded) before
@@ -303,5 +304,5 @@ dotnet test src/Glance.Tests -c Release      # ~1100 tests, about 20 seconds, no
 - The service has never been installed and run on a real PC by an agent (that needs admin rights and a real install); see the manual
   test plan in `docs/design/runner-service.md`. Before anyone signs in the display stays dark (decision for the user: an admin-chosen
   boot theme would need rendering in SYSTEM again).
-- On-screen outputs: known limits and what still needs hands and eyes (mixed DPI, unplugging monitors, sleep/wake, start at sign-in) are listed
+- On-screen outputs: known limits and what still needs hands and eyes (mixed DPI, unplugging monitors, sleep/wake, "Open when Glance starts") are listed
   per change request in `docs/design/feature-on-screen-outputs.md`.

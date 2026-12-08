@@ -45,6 +45,7 @@ public sealed class MainWindow : Window
     private Border _stage = null!;
     private bool _syncingPageBar;
     private VirtualDisplayWindow? _virtual;
+    private readonly List<FramePump> _virtualPumps = new();   // every virtual display's pump until it has stopped: the exit stops them before the sensors go
     private long _themeVersion;   // bumped by every edit: the virtual display's pump redraws only when it changes (the theme is edited in place)
 
     private sealed record ScreenPreset(string Label, int W, int H);
@@ -202,9 +203,11 @@ public sealed class MainWindow : Window
             PendingTrayClose = Task.Run(() => RunnerClient.CloseLink(TrayCloseBudget));
             if (OperatingSystem.IsWindows()) _powerWatcher?.Dispose();
             _renderer.Dispose();
-            // the virtual display's pump reads the sensors on its own thread: stopped (bounded) on the same ordered queue, before they go
-            if (_virtual?.Pump is { } virtualPump)
-                Observe(_displayWork.Run(() => { FramePump.StopAll(new[] { virtualPump }, TimeSpan.FromSeconds(1)); }), "Could not stop the virtual display");
+            // the virtual display's pumps read the sensors on their own threads: stopped (bounded) on the same ordered queue, before
+            // they go. Also one whose window closed just before (it only had RequestStop and may still finish a frame; review N4).
+            var virtualPumps = _virtualPumps.ToArray();
+            if (virtualPumps.Length > 0)
+                Observe(_displayWork.Run(() => { FramePump.StopAll(virtualPumps, TimeSpan.FromSeconds(1)); }), "Could not stop the virtual display");
             Observe(_displayWork.Run(_hub.Dispose), "Could not stop the sensors");   // after the blank: an open still running reads the sensors
             // off the UI thread (it reads the file first: the tray app may have changed Outputs, and this copy must not undo
             // that); Program waits for it with the exit blank (review L1)
@@ -509,6 +512,8 @@ public sealed class MainWindow : Window
     {
         if (_virtual is { IsVisible: true }) { _virtual.Activate(); return; }
         _virtual = new VirtualDisplayWindow(() => _theme, _hub, () => Interlocked.Read(ref _themeVersion));
+        _virtualPumps.RemoveAll(p => !p.IsAlive);   // closed earlier and finished (the new one is added below, before it starts)
+        _virtualPumps.Add(_virtual.Pump);
         _virtual.Closed += (_, _) => _virtual = null;
         _virtual.Show(this);
     }

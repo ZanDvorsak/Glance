@@ -61,7 +61,16 @@ public sealed unsafe class VirtualDisplayWindow : Window, IFrameSink
             if (e.Property == WindowStateProperty) Pump.Visible = WindowState != WindowState.Minimized;
         };
         Opened += (_, _) => { UpdateTarget(); Pump.Start(); };
-        Closed += (_, _) => Pump.RequestStop();   // never waits; MainWindow stops it (bounded) before the sensors go
+        Closed += (_, _) =>
+        {
+            Pump.RequestStop();   // never waits; MainWindow keeps the pump and stops it (bounded) before the sensors go (review N4)
+            lock (_lock)
+            {
+                _image.Source = null;
+                _wb?.Dispose();   // a late blit sees !IsVisible and returns before it touches the bitmap
+                _wb = null;
+            }
+        };
     }
 
     /// <summary>The pump drawing this window; stopped with <see cref="FramePump.StopAll"/> off the UI thread.</summary>

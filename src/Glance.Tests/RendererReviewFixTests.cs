@@ -406,6 +406,30 @@ public sealed class RendererReviewFixTests : IDisposable
         for (int x = 10; x < 90; x += 20)
             Assert.InRange(bmp.GetPixel(x, 37).Red, (byte)100, (byte)155);   // a 2 px checkerboard shrunk 20x is grey
     }
+
+    // ---- CR3 review L3: a picture still settling at a new size asks for more frames ---------------------------------
+
+    [Fact]
+    public void CR3_L3_a_picture_whose_box_just_changed_size_asks_for_frames_until_it_settles()
+    {
+        var path = Png("settle.png", 2000, 1500, SKColors.Red);
+        var t = Fake.Canvas(800, 600);
+        t.Widgets.Add(Picture(path, 0, 0, 40, 30));
+        long now = 0;
+        using var r = new ThemeRenderer { Now = () => now };
+        using (RenderOnce(t, r)) { }
+        Assert.False(r.LastRedrawHint.Animating);   // a still picture at its decoded size: nothing to redraw
+
+        t.Widgets[0].Width = 400; t.Widgets[0].Height = 300;   // resized: the sharper decode waits for the size to settle
+        now += 16;
+        using (RenderOnce(t, r)) { }
+        Assert.True(r.LastRedrawHint.Animating, "a picture waiting for its settled decode must keep the frame pump drawing");
+
+        now += 1000;
+        using (RenderOnce(t, r)) { }
+        using (RenderOnce(t, r)) { }
+        Assert.False(r.LastRedrawHint.Animating);   // decoded at the new size: still again
+    }
 }
 
 /// <summary>Review finding L3: a longer graph is seeded for the part the existing history does not cover.</summary>

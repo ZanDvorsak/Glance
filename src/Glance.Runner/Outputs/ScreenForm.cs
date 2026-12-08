@@ -21,6 +21,8 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     private const int CursorIdleMs = 3000;
     /// <summary>How often minimised/covered and the idle cursor are checked.</summary>
     private const int CheckMs = 500;
+    /// <summary>A move or resize outside a drag (Win+Arrow, Snap layouts) is reported once nothing moved for this long (review N3).</summary>
+    private const int SettleMs = 250;
 
     private static readonly Lazy<Cursor> Blank = new(MakeBlankCursor);
 
@@ -37,7 +39,9 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     private int _invalidatePosted;
     private long _targetSize;         // the pump's target (W << 32 | H), read on the pump thread
     private ScreenMode _mode = ScreenMode.Window;
-    private bool _planRendering = true, _covered, _pumpStarted, _activateOnShow, _cursorHidden;
+    private bool _planRendering = true, _covered, _pumpStarted, _activateOnShow, _cursorHidden, _selfCloaked, _inSizeMove, _placing;
+    private volatile bool _locked;    // the session is locked (written on SystemEvents' thread)
+    private readonly System.Windows.Forms.Timer _settle = new() { Interval = SettleMs };   // a move outside a drag is reported once it settles
     private long _lastMouseMove = Environment.TickCount64;
 
     /// <summary>This window's render loop, for a bounded stop when the tray app exits.</summary>
@@ -47,8 +51,10 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     public event Action<PixelRect>? MoveEnded;
     /// <summary>F11, a double-click or the menu: switch between full screen and a window. The window's normal rectangle.</summary>
     public event Action<PixelRect>? ToggleRequested;
-    /// <summary>Esc (full screen), the close button, Alt+F4 or the menu: switch the screen display off.</summary>
+    /// <summary>Esc (full screen), the close button, Alt+F4, the menu or Task Manager: switch the screen display off (the window does not close itself).</summary>
     public event Action? CloseRequested;
+    /// <summary>The window closed for a reason it may not refuse (Windows shuts down, the tray app exits): it is gone (review N2).</summary>
+    public event Action? Gone;
     /// <summary>The DPI changed while full screen: the window should cover its monitor again.</summary>
     public event Action? DpiChangedFullScreen;
 
@@ -80,6 +86,8 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
         ContextMenuStrip.Opening += (_, _) => _toggleItem.Text = _mode == ScreenMode.FullScreen ? "Show in a window" : "Full screen on this monitor";
 
         _check.Tick += (_, _) => Check();
+        _settle.Tick += (_, _) => { _settle.Stop(); ReportMove(); };
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;   // a static event: unsubscribed in Dispose
     }
 
     private static long Pack(int w, int h) => ((long)w << 32) | (uint)h;
@@ -90,6 +98,12 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     // ---- IScreenView (UI thread) -----------------------------------------------------------------------------------
 
     public void SetMode(ScreenMode mode)
+    {
+        _placing = true;   // moves the controller makes are not the user's
+        try { ApplyMode(mode); } finally { _placing = false; }
+    }
+
+    private void ApplyMode(ScreenMode mode)
     {
         _mode = mode;
         if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
@@ -106,6 +120,12 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     }
 
     void IScreenView.SetBounds(PixelRect b)
+    {
+        _placing = true;
+        try { Place(b); } finally { _placing = false; }
+    }
+
+    private void Place(PixelRect b)
     {
         if (_mode == ScreenMode.Window && WindowState == FormWindowState.Maximized) return;   // it keeps its normal place for later
         if (IsHandleCreated)
@@ -124,13 +144,19 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     {
         var wanted = Bounds;
         _activateOnShow = activate;
+        _placing = true;
+        try { ShowPlaced(activate, wanted); } finally { _placing = false; }
+        UpdateTarget();
+        _check.Start();
+        if (!_pumpStarted) { _pumpStarted = true; _pump.Start(); }
+    }
+
+    private void ShowPlaced(bool activate, Rectangle wanted)
+    {
         Show();
         if (activate) Activate();
         // the exact physical rectangle, whatever WinForms did with it while creating the window
         if (Bounds != wanted) NativeWin.SetWindowPos(Handle, IntPtr.Zero, wanted.X, wanted.Y, wanted.Width, wanted.Height, NativeWin.SWP_NOZORDER | NativeWin.SWP_NOACTIVATE | NativeWin.SWP_NOOWNERZORDER);
-        UpdateTarget();
-        _check.Start();
-        if (!_pumpStarted) { _pumpStarted = true; _pump.Start(); }
     }
 
     // ---- size, visibility, cursor --------------------------------------------------------------------------------
@@ -151,7 +177,43 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
     }
 
     /// <summary>Draw only while it can be seen: not asleep, not minimised, not covered by other windows.</summary>
-    private void UpdateVisible() => _pump.Visible = _planRendering && WindowState != FormWindowState.Minimized && !_covered;
+    private void UpdateVisible() =>
+        _pump.Visible = ScreenVisibility.Draws(_planRendering, WindowState == FormWindowState.Minimized, _covered, _selfCloaked, _locked);   // Core, tested
+
+    /// <summary>Lock and unlock (on SystemEvents' own thread): nothing to see while locked (review N5).</summary>
+    private void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        bool locked = e.Reason switch
+        {
+            Microsoft.Win32.SessionSwitchReason.SessionLock => true,
+            Microsoft.Win32.SessionSwitchReason.SessionUnlock => false,
+            _ => _locked,
+        };
+        if (locked == _locked) return;
+        _locked = locked;
+        if (!IsHandleCreated) return;
+        try { BeginInvoke(UpdateVisible); }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { /* closing */ }
+    }
+
+    /// <summary>Win+Arrow, Snap layouts and other moves outside a drag (review N3): reported once they settle, like a drag's end.</summary>
+    protected override void OnMove(EventArgs e) { base.OnMove(e); MovedOutsideDrag(); }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); MovedOutsideDrag(); }
+
+    private void MovedOutsideDrag()
+    {
+        if (_placing || _inSizeMove || !IsHandleCreated || _mode != ScreenMode.Window) return;
+        _settle.Stop();
+        _settle.Start();
+    }
+
+    private void ReportMove()
+    {
+        if (IsDisposed || _mode != ScreenMode.Window || WindowState != FormWindowState.Normal) return;
+        var b = Bounds;
+        MoveEnded?.Invoke(new PixelRect(b.X, b.Y, b.Width, b.Height));
+    }
 
     private void Check()
     {
@@ -162,7 +224,8 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
             var client = RectangleToScreen(ClientRectangle);
             covered = Occlusion.IsFullyCovered(new PixelRect(client.X, client.Y, client.Width, client.Height), NativeWin.OpaqueWindowsAbove(Handle));
         }
-        if (covered != _covered) { _covered = covered; UpdateVisible(); }
+        bool cloaked = NativeWin.Cloaked(Handle) == true;   // on another virtual desktop (review N5)
+        if (covered != _covered || cloaked != _selfCloaked) { _covered = covered; _selfCloaked = cloaked; UpdateVisible(); }
 
         if (_mode == ScreenMode.FullScreen && !_cursorHidden && Environment.TickCount64 - _lastMouseMove >= CursorIdleMs && !ContextMenuStrip!.Visible)
         {
@@ -222,13 +285,20 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // the close button or Alt+F4: switch the screen display off through the settings, so the setting and the window agree
-        if (e.CloseReason == CloseReason.UserClosing)
+        // the close button, Alt+F4, Task Manager...: the controller closes it at once and saves "off", so the setting and the window
+        // agree (review N2). Only Windows shutting down and the tray app's own exit close it directly (then Gone tells the host).
+        if (e.CloseReason is not (CloseReason.WindowsShutDown or CloseReason.ApplicationExitCall))
         {
             e.Cancel = true;
             CloseRequested?.Invoke();
         }
         base.OnFormClosing(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        Gone?.Invoke();
     }
 
     private static void Reply(ref Message m, int value) => m.Result = new IntPtr(value);   // ui-thread-ok: Message.Result (the window message's answer), not a task
@@ -244,7 +314,13 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
                 Reply(ref m, 0);   // not the suggested (rescaled) rectangle
                 BeginInvoke(() => DpiChangedFullScreen?.Invoke());
                 return;
+            case NativeWin.WM_ENTERSIZEMOVE:
+                _inSizeMove = true;   // a drag: reported once, at its end
+                _settle.Stop();
+                break;
             case NativeWin.WM_EXITSIZEMOVE:
+                _inSizeMove = false;
+                _settle.Stop();
                 base.WndProc(ref m);
                 if (_mode == ScreenMode.Window && WindowState == FormWindowState.Normal)
                 {
@@ -317,6 +393,9 @@ internal sealed class ScreenForm : Form, IScreenView, IFrameSink
         {
             _check.Stop();
             _check.Dispose();
+            _settle.Stop();
+            _settle.Dispose();
+            Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
             _pump.RequestStop();   // never waits: the loop ends after its frame and frees its renderer itself
             if (_pump.LastRenderError is { } err) _log("Screen display: last drawing problem: " + err);
             lock (_frameLock) { _closed = true; _pixels = null; }
