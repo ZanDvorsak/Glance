@@ -6,12 +6,13 @@ using System.Security.Principal;
 using System.Text;
 using Glance.Core.Control;
 using Glance.Core.Display;
+using Glance.Core.Outputs;
 using Glance.Core.Sensors;
 using Glance.Core.Service;
 using Glance.Core.Settings;
 using Glance.Core.Themes;
 using Glance.Core.Threading;
-
+using Glance.Runner.Outputs;
 
 namespace Glance.Runner;
 
@@ -31,6 +32,14 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private readonly ToolStripMenuItem _statusItem = new("Starting...") { Enabled = false };
     private readonly ToolStripMenuItem _pauseItem = new("Pause display");
     private readonly ToolStripMenuItem _usbItem = new("Use USB display");   // settings Outputs.LcdEnabled; off = on-screen only, USB never opened
+    // "Desktop widget" submenu: settings Outputs.Widget, written through _settingsWork
+    private readonly ToolStripMenuItem _widgetShowItem = new("Show widget");
+    private readonly ToolStripMenuItem _layerDesktopItem = new("On desktop (behind windows)");
+    private readonly ToolStripMenuItem _layerNormalItem = new("Normal window");
+    private readonly ToolStripMenuItem _layerTopItem = new("Always on top");
+    private readonly ToolStripMenuItem _clickThroughItem = new("Click-through");
+    private readonly ToolStripMenuItem _moveItem = new("Move widget");
+    private readonly OutputHost _outputs;   // the desktop widget (CR3: the screen display); UI thread only
     private readonly SensorHub _sensors;
     private readonly ToolStripMenuItem _serviceItem = new("Glance service: checking...") { Enabled = false };
     private volatile string _serviceText = "checking...";
@@ -47,6 +56,12 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     // never on the UI thread (the tray menu and the editor's control commands stay responsive while a transfer is stuck).
     private readonly SerialWork _work = new();
     private readonly CoalescedWork _supervise, _reload;   // the display check and Reload on _work; repeated requests collapse (2 s timer, clicks)
+    // settings.json writes for the on-screen outputs, in order; separate from _work so a stuck USB transfer never delays them
+    private readonly SerialWork _settingsWork = new();
+    private Task? _lastSettingsWrite;
+    // files the folder watcher reported since the last reload (watcher threads add, the reload takes them); see SettingsReload
+    private readonly HashSet<string> _changedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private int _explicitReload;   // 1: the next reload was asked for (menu, RELOAD, locked file), not just seen by the watcher
 
     private AppSettings _settings;
     private long _rereadSettingsAtTicks;  // settings.json was locked when last read: read it again then, UTC ticks, 0 = no (review L1)
@@ -85,6 +100,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _pauseItem.Click += (_, _) => SetPaused(!_paused);
         _usbItem.Checked = _settings.Outputs.LcdEnabled;
         _usbItem.Click += (_, _) => SetLcdEnabled(!_usbItem.Checked);
+        _outputs = new OutputHost(_ui, () => Current, _sensors, SaveWidgetPlacement, Log);
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Glance") { Enabled = false });
         menu.Items.Add(_statusItem);
@@ -92,6 +108,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_pauseItem);
         menu.Items.Add(_usbItem);
+        menu.Items.Add(BuildWidgetMenu());
         // at once: NextPage/PrevPage are one Interlocked step, so neither the queue nor _gate (held for seconds by a stuck stop) is needed
         menu.Items.Add("Next page", null, (_, _) => Volatile.Read(ref _pusher)?.NextPage());
         menu.Items.Add("Previous page", null, (_, _) => Volatile.Read(ref _pusher)?.PrevPage());
@@ -102,7 +119,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _tray = new NotifyIcon { Icon = MakeIcon(), Text = "Glance", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => OpenEditor();
 
-        _reloadDebounce.Tick += (_, _) => { _reloadDebounce.Stop(); Reload(); };
+        _reloadDebounce.Tick += (_, _) => { _reloadDebounce.Stop(); Reload(fromWatcher: true); };
 
         // The control pipe, the watchers and the timers come first, and the display is opened last and off this (UI)
         // thread: Glance 0.2.0 opened it right here, deadlocked on the service pipe, and never got any further.
@@ -110,11 +127,13 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _control = StartControlServer();
         _powerWatcher = StartPowerWatcher();
         _supervisor.Tick += (_, _) => Supervise();
+        _supervisor.Tick += (_, _) => ApplyOutputs();   // monitors, theme size, layer re-assert; cheap and on this thread
         _supervisor.Tick += (_, _) => HealStuckSleep();
         _supervisor.Tick += (_, _) => { RereadLockedSettings(); CheckService(); };
         CheckService();
         _supervisor.Start();
         Supervise();   // starts the first open in the background; returns at once
+        ApplyOutputs();   // the desktop widget, whether the USB display is on or off
     }
 
     // ---- theme / settings ---------------------------------------------------------------------------------------
@@ -147,18 +166,39 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         if (at != 0 && DateTime.UtcNow.Ticks >= at) { Interlocked.CompareExchange(ref _rereadSettingsAtTicks, 0, at); Reload(); }
     }
 
-    /// <summary>Re-read settings and the theme, then restart the display so changed images are picked up. Returns at once.</summary>
-    private void Reload()
+    /// <summary>
+    /// Re-read settings and the theme, then restart the display so changed images are picked up. Returns at once.
+    /// <paramref name="fromWatcher"/>: only the folder watcher saw files change; <see cref="SettingsReload"/> then decides how
+    /// much to do, so the tray's own settings writes (the widget's place, its menu options) do not restart the display.
+    /// </summary>
+    private void Reload(bool fromWatcher = false)
     {
-        if (!_quitting) Observe(_reload.Request());
+        if (_quitting) return;
+        if (!fromWatcher) Interlocked.Exchange(ref _explicitReload, 1);
+        Observe(_reload.Request());
     }
 
     [WorkerThread]
     private void ReloadNow()
     {
         if (_quitting) return;
+        bool asked = Interlocked.Exchange(ref _explicitReload, 0) != 0;
+        string[] changed;
+        lock (_changedFiles) { changed = _changedFiles.ToArray(); _changedFiles.Clear(); }
         // read the files before taking the lock: a busy file can take up to a second, and a power event must not wait behind it (review L3)
         var read = AppSettings.Read(Log);
+        var kind = SettingsReload.Decide(asked, changed, AppSettings.SettingsFile, Volatile.Read(ref _settings), read);
+        if (kind != ReloadKind.Full)
+        {
+            NoteSettingsRead(read);
+            if (kind == ReloadKind.Nothing) return;   // e.g. our own save of the widget's place, already in memory
+            lock (_gate) _settings = read.Settings;   // only Outputs differ: same theme and brightness, the USB display keeps running
+            Log("Settings changed: on-screen outputs");
+            SyncUsbItem(read.Settings.Outputs.LcdEnabled);
+            PostApplyOutputs();
+            SuperviseNow();   // Use USB display may have changed
+            return;
+        }
         // a settings file that cannot be read right now keeps the settings already in use (never the defaults)
         var settings = read.State == SettingsFileState.Unreadable ? _settings : read.Settings;
         var theme = ReadTheme(settings.LastTheme);
@@ -172,6 +212,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         }
         NoteSettingsRead(read);
         SyncUsbItem(settings.Outputs.LcdEnabled);   // the editor's setup check may have changed it
+        PostApplyOutputs();   // the widget follows the new settings and theme size
         SuperviseNow();   // already on the worker
     }
 
@@ -196,8 +237,12 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         try
         {
             var w = new FileSystemWatcher(dir, "*.json") { IncludeSubdirectories = includeSub, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size, EnableRaisingEvents = true };
-            FileSystemEventHandler h = (_, _) => _ui.BeginInvoke(() => { _reloadDebounce.Stop(); _reloadDebounce.Start(); });
-            w.Changed += h; w.Created += h; w.Renamed += (_, _) => h(null!, null!);
+            FileSystemEventHandler h = (_, e) =>
+            {
+                lock (_changedFiles) _changedFiles.Add(e.FullPath);   // a watcher thread; the reload decides what the files mean
+                _ui.BeginInvoke(() => { _reloadDebounce.Stop(); _reloadDebounce.Start(); });
+            };
+            w.Changed += h; w.Created += h; w.Renamed += (s, e) => h(s, e);   // e.FullPath is the new name (an atomic save renames into place)
             lock (_watchers)   // the worker adds (Reload), the UI thread disposes them all (Quit)
             {
                 if (_quitting) { w.Dispose(); return; }
@@ -345,7 +390,11 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             Log($"Windows {e}: blank {result}");
         }
         if (e == PowerEvent.SessionEnding) _ui.BeginInvoke(Quit);   // always, even while asleep: also an installer closing the app (Restart Manager)
-        else if (action is PowerAction.BlankAndHold or PowerAction.Reopen) _ui.BeginInvoke(Supervise); // status now; after wake it reopens (and keeps retrying)
+        else
+        {
+            if (action is PowerAction.BlankAndHold or PowerAction.Reopen) _ui.BeginInvoke(Supervise); // status now; after wake it reopens (and keeps retrying)
+            PostApplyOutputs();   // sleep: the widget stops drawing (keeps its window); wake: it draws again at once
+        }
     }
 
     /// <summary>Runs under <see cref="_gate"/>: detaches the pusher so it can be blanked outside the lock.</summary>
@@ -497,6 +546,104 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         catch (InvalidOperationException) { /* the UI is gone: exiting */ }
     }
 
+    // ---- on-screen outputs (desktop widget) ----------------------------------------------------------------------
+
+    /// <summary>
+    /// UI thread: which on-screen outputs run (<see cref="OutputPlan"/> from the settings in use and the power state) and only the
+    /// differences applied (<see cref="OutputHost"/>). Called at start, every 2 s tick, after reloads, settings writes and power
+    /// events. Never waits for <see cref="_gate"/>: it reads the settings reference and the power policy (its own lock).
+    /// </summary>
+    private void ApplyOutputs()
+    {
+        if (_quitting) return;
+        var settings = Volatile.Read(ref _settings);
+        _outputs.Apply(OutputPlan.Decide(settings, RuntimeFacts.From(_power, _paused)));
+        SyncWidgetMenu(settings.Outputs.Widget);
+    }
+
+    /// <summary>From any thread.</summary>
+    private void PostApplyOutputs()
+    {
+        try { _ui.BeginInvoke(ApplyOutputs); }
+        catch (InvalidOperationException) { /* the UI is gone: exiting */ }
+    }
+
+    private ToolStripMenuItem BuildWidgetMenu()
+    {
+        var item = new ToolStripMenuItem("Desktop widget");
+        _widgetShowItem.Click += (_, _) =>
+        {
+            bool on = !_widgetShowItem.Checked;
+            _widgetShowItem.Checked = on;
+            ChangeWidget(w => w.Enabled = on, on ? "Show widget (on)" : "Show widget (off)");
+        };
+        var layer = new ToolStripMenuItem("Layer");
+        foreach (var (menuItem, value) in new[] { (_layerDesktopItem, WidgetLayer.Desktop), (_layerNormalItem, WidgetLayer.Normal), (_layerTopItem, WidgetLayer.TopMost) })
+        {
+            menuItem.Click += (_, _) => { CheckLayer(value); ChangeWidget(w => w.Layer = value, "the widget's layer (" + value + ")"); };
+            layer.DropDownItems.Add(menuItem);
+        }
+        _clickThroughItem.Click += (_, _) =>
+        {
+            bool on = !_clickThroughItem.Checked;
+            _clickThroughItem.Checked = on;
+            ChangeWidget(w => w.ClickThrough = on, on ? "Click-through (on)" : "Click-through (off)");
+        };
+        _clickThroughItem.ToolTipText = "Clicks go to what is below the widget. Use Move widget to drag it.";
+        _moveItem.ToolTipText = "Lifts the widget and lets you drag it until you let go (also with click-through on).";
+        _moveItem.Click += (_, _) =>
+        {
+            if (!_outputs.BeginMove()) _tray.ShowBalloonTip(3000, "Glance", "Turn on Show widget first.", ToolTipIcon.Info);
+        };
+        var reset = new ToolStripMenuItem("Reset position", null, (_, _) => _outputs.ResetPosition(Volatile.Read(ref _settings).Outputs.Widget.Placement.Scale))
+        {
+            ToolTipText = "Puts the widget in the middle of the main monitor.",
+        };
+        item.DropDownItems.AddRange(new ToolStripItem[] { _widgetShowItem, layer, _clickThroughItem, new ToolStripSeparator(), _moveItem, reset });
+        return item;
+    }
+
+    private void CheckLayer(WidgetLayer layer)
+    {
+        _layerDesktopItem.Checked = layer == WidgetLayer.Desktop;
+        _layerNormalItem.Checked = layer == WidgetLayer.Normal;
+        _layerTopItem.Checked = layer == WidgetLayer.TopMost;
+    }
+
+    /// <summary>UI thread: the submenu shows the settings in use (also after the editor changed them).</summary>
+    private void SyncWidgetMenu(WidgetOutputSettings w)
+    {
+        _widgetShowItem.Checked = w.Enabled;
+        CheckLayer(w.Layer);
+        _clickThroughItem.Checked = w.ClickThrough;
+        _moveItem.Enabled = w.Enabled;
+    }
+
+    /// <summary>The widget's place after a drag or "Reset position" (UI thread; saved on the worker).</summary>
+    private void SaveWidgetPlacement(WidgetPlacement placement) =>
+        ChangeWidget(w => w.Placement = placement, "the widget's place", () => _ui.BeginInvoke(() => _outputs.PlacementNotSaved(placement)));
+
+    /// <summary>
+    /// Saves a widget option with <see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/> (keeps the rest of the
+    /// file) on <see cref="_settingsWork"/>, then makes the same change in memory and applies it. The folder watcher's reload that
+    /// follows finds nothing new (<see cref="SettingsReload"/>), so the USB display is not restarted. Returns at once.
+    /// </summary>
+    private void ChangeWidget(Action<WidgetOutputSettings> change, string what, Action? notSaved = null)
+    {
+        var write = _settingsWork.Run(() =>
+        {
+            if (AppSettings.Update(s => change(s.Outputs.Widget), Log)) change(Volatile.Read(ref _settings).Outputs.Widget);
+            else
+            {
+                Log("Could not save " + what + "; nothing changed");
+                notSaved?.Invoke();
+            }
+            PostApplyOutputs();   // also after a failure: the menu goes back to the settings in use
+        });
+        _lastSettingsWrite = write;
+        Observe(write);
+    }
+
     // ---- control pipe (from the editor) -------------------------------------------------------------------------
 
     /// <summary>
@@ -530,7 +677,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
                 lock (_gate) pg = _pusher is null ? "no display" : $"page {_pusher.CurrentPageIndex + 1}/{Current.Pages.Count}, pinned={(_pusher.PinnedPage is { } p ? (p + 1).ToString() : "no")}, autoRotate={Current.AutoRotate}, live={_live.State.Live is not null}";
                 return "OK " + _statusItem.Text + " | " + pg;
             }
-            case ControlVerb.Reload: _ui.BeginInvoke(Reload); return "OK";
+            case ControlVerb.Reload: _ui.BeginInvoke(() => Reload()); return "OK";
             case ControlVerb.Next: Volatile.Read(ref _pusher)?.NextPage(); return "OK";   // one Interlocked step, like the menu
             case ControlVerb.Prev: Volatile.Read(ref _pusher)?.PrevPage(); return "OK";
             case ControlVerb.Pause: _ui.BeginInvoke(() => SetPaused(true)); return "OK";
@@ -563,6 +710,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         if (_quitting) return;   // a session end and the EXIT command can both ask
         _quitting = true;
         Log("Tray app exiting");
+        _outputs.Dispose();   // the widget closes (its pump stops without waiting); a place still waiting to be saved is queued now
         _control?.Dispose();
         _live.Dispose();
         _supervisor.Stop();
@@ -585,6 +733,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         });
         try { if (!exit.Wait(QuitOpenWait + PowerBlank.SessionEndBudget)) Log("The display did not blank in time; exiting anyway"); }   // ui-thread-ok: exiting; bounded
         catch (Exception ex) { Log("Could not blank the display on exit: " + ex.GetBaseException().Message); }
+        try { if (_lastSettingsWrite is { IsCompleted: false } w && !w.Wait(TimeSpan.FromSeconds(1))) Log("A settings save was still running when the tray app quit"); }   // ui-thread-ok: exiting; bounded (the widget's last place)
+        catch (Exception) { /* logged by Observe */ }
         _powerWatcher?.Dispose();
         _sensors.Dispose();
         _tray.Visible = false;
