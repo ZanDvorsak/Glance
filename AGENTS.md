@@ -114,7 +114,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   (0 releases), `BRIGHTNESS <0-7>`, `LIVE <base64 folder> <base64 theme json>` (show the editor's unsaved theme; `-` for no folder),
   `LIVE_CLEAR`, `LIVE_KEEP` (heartbeat; `ERR no live theme` asks the editor to send pin, brightness and theme again;
   `ERR live taken` means another editor took over: stop, do not fight). `STATUS` ends in `| no display`, `| paused` or `| page n/m, ...`. Anything else gets `ERR unknown command`
-  (also `WIDGET_MOVE`/`WIDGET_RESET`, which an older editor's Show on flyout sent; moving the widget is in the tray icon's menu only). Build and parse them only with
+  (also `WIDGET_MOVE`/`WIDGET_RESET`, which an older editor's Show on flyout sent; Move widget is only in the tray icon's menu). Build and parse them only with
   `Glance.Core.Control.ControlCommand` (shared by both sides and tested). The server side is `TrayControlServer` + `TrayLiveHost` (Core).
   The **live theme is leased** (`TrayLiveState`, review M5): it ends, with the page pin, on `LIVE_CLEAR` from its own connection,
   when that connection closes, or 5 s (monotonic, sleep not counted, renewed on resume) without a command on it. A page pin also

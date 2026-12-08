@@ -181,7 +181,7 @@ public sealed class ShowOnBar : StackPanel
         layers.Children.Add(Kit.Text("Layer", "section"));
         foreach (var r in _layer) layers.Children.Add(r);
         // with click-through on the widget cannot be grabbed: the tray icon's Move widget lifts it until the next drag ends
-        var clickThroughHint = Kit.Text("With click-through on, pick Move widget in the tray icon's Desktop widget menu, then drag it.", "hint");
+        var clickThroughHint = Kit.Text("With click-through on, pick Move widget in the tray icon's Desktop widget menu, then drag the widget.", "hint");
         var clickThrough = new StackPanel { Spacing = 2, Children = { _clickThrough, clickThroughHint } };
         return new Control[] { layers, clickThrough };
     }
