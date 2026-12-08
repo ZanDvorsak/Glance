@@ -199,7 +199,7 @@ public sealed class PropertiesPanel : ScrollViewer
         var cp = new ColorPicker { IsAlphaEnabled = true };
         Color Cur() => Color.TryParse(Convert.ToString(Prop(prop).GetValue(_target)), out var c) ? c : Colors.White;
         cp.Color = Cur();
-        cp.PropertyChanged += (_, e) => { if (e.Property == ColorPicker.ColorProperty) Set(prop, cp.Color.ToString()); };
+        cp.PropertyChanged += (_, e) => { if (e.Property == ColorPicker.ColorProperty) Set(prop, ColorText.ToHex(cp.Color.A, cp.Color.R, cp.Color.G, cp.Color.B)); };   // never Color.ToString(): it writes names ("White") the renderer used to drop
         _updaters[prop] = () => { if (cp.Color != Cur()) cp.Color = Cur(); };
         Row(label, cp);
     }
