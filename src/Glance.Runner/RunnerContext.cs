@@ -485,7 +485,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
 
     /// <summary>
     /// Tray menu "Use USB display": saves settings <c>Outputs.LcdEnabled</c> off the UI thread (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>
-    /// keeps the rest of the file), then applies it at once. The folder watcher's reload follows and agrees.
+    /// keeps the rest of the file), then applies it at once. The folder watcher's reload that follows finds nothing new (<see cref="SettingsReload"/>).
     /// </summary>
     private void SetLcdEnabled(bool on)
     {

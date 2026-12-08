@@ -6,7 +6,7 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 ## Plan: 3 change requests, in order
 
 - **CR1 (this one): Core foundation + "no LCD" mode.** Settings, pure placement/fit/plan types, `FramePump`; no Zadig nag, tray stops polling USB.
-- **CR2: one desktop widget, hosted in the tray app** (WinForms). Borderless at the theme's pixel size x `Scale`, draggable.
+- **CR2 (done, see "What CR2 did"): one desktop widget, hosted in the tray app** (WinForms). Borderless at the theme's pixel size x `Scale`, draggable.
   Layer per user choice: `Desktop` (documented `SetWindowPos(HWND_BOTTOM)` re-asserted, not WorkerW parenting), `Normal`, `TopMost`.
   Optional click-through. Tray becomes PerMonitorV2 DPI aware. Only one widget.
 - **CR3: screen display.** Full screen on a chosen monitor (remembered, starts at sign-in) or a resizable window, rendered at target size.
@@ -72,3 +72,60 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - **Pump cost (review L4, for CR3):** every 100 ms the pump renders and hashes the whole target even when nothing changed (4K is ~33 MB, 10 times a second). Measure CPU in CR3; if high, tick slower for large targets or skip rendering while the sensor snapshot and theme are unchanged.
 - **Lenient settings are enums only:** a wrong type for a bool or number (`"LcdEnabled": "no"`) still moves the whole settings.json aside as WrongContent.
 - **UI hosts stop pumps with `RequestStop()`** (never waits); a sink must not `Invoke` onto the thread that stops the pump.
+
+## What CR2 did (desktop widget in the tray app)
+
+- **DPI:** the tray is PerMonitorV2 (`ApplicationHighDpiMode` in `Glance.Runner.csproj`, applied by `ApplicationConfiguration.Initialize`).
+- **Core, tested** (`DesktopWidgetTests.cs`):
+  - `OutputPlanDiff.Widget/Screen`: `Create` / `Destroy` / `Keep` + what changed. Only "widget on/off" creates or closes the window.
+  - `WidgetController` + `IWidgetView`: the widget's rules apart from WinForms.
+    - Size = theme `Width/Height` x `Placement.Scale`, physical pixels (same on every DPI), 1..`FramePump.MaxSide`.
+    - Placement, layer, click-through, sleep and a new theme size change the existing window; only differences reach the view.
+    - Drag ends -> `Capture`, clamp into the work area of the monitor holding its centre, capture again -> saved place.
+    - The dragged place is **pending** until a plan carries it: a tick built from settings not saved yet does not pull it back; a failed save drops it.
+    - "Move widget": TopMost + not click-through + blue border until the next drag ends (or 60 s). "Reset position": centred on the primary work area.
+  - `SettingsReload.Decide` (content compare, the self-write guard): a watcher reload where only settings.json changed and only `Outputs` differ ->
+    `OutputsOnly` (no theme read, the USB display keeps running); equal to memory -> `Nothing` (the tray's own writes); theme files, another
+    setting, an unreadable/damaged file or an explicit reload (menu, `RELOAD`, locked file) -> `Full` (the old behaviour).
+    Side effect: the tray's own "Use USB display" save no longer restarts the display through the watcher.
+- **Runner** (`Runner/Outputs/`): `NativeWin` (System32 P/Invoke), `WidgetForm`, `OutputHost`.
+  - `WidgetForm`: borderless, `ShowInTaskbar=false`, `WS_EX_TOOLWINDOW`, shown without activation, opaque, double-buffered.
+    `IFrameSink`: copies the frame under a lock, one `BeginInvoke(Invalidate)` at a time (latest frame wins), never `Invoke`.
+  - Drag: `WM_NCHITTEST` -> `HTCAPTION`; `WM_EXITSIZEMOVE` -> place saved 500 ms later. Caption double-click and Alt+F4 are ignored.
+  - DPI: `WM_GETDPISCALEDSIZE` answered "same size", `WM_DPICHANGED`'s suggested rectangle ignored, then re-clamped.
+  - Layers: `Desktop` = `SetWindowPos(HWND_BOTTOM, NOMOVE|NOSIZE|NOACTIVATE)` + `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` + every raise turned into
+    `HWND_BOTTOM` in `WM_WINDOWPOSCHANGING`, re-asserted on activation and every 2 s tick. No WorkerW parenting. `TopMost` uses
+    `HWND_TOPMOST` with `SWP_NOACTIVATE` (not `Form.TopMost`, which takes the focus). Click-through = `WS_EX_LAYERED|WS_EX_TRANSPARENT`, alpha 255.
+  - `OutputHost`: one `FramePump` per widget (own renderer), theme `() => Current` (editor's leased live theme, else saved), tray `SensorHub`.
+    Monitors from `Screen.AllScreens` (+ `GetDpiForMonitor`). `SystemEvents.DisplaySettingsChanged` -> re-apply. Screen display: CR3 seam (logged only).
+  - `RunnerContext.ApplyOutputs` (UI thread, never waits for `_gate`): plan from the settings reference + `RuntimeFacts.From(_power, _paused)`.
+    Called at start, every 2 s, after reloads and settings writes, on power events (sleep -> pump `Visible=false`, window kept; wake -> drawn at once).
+    Quit/session end: `OutputHost.Dispose` (pump `RequestStop`, pending place flushed, bounded 1 s wait for that save).
+  - Settings writes (menu, drag) run on `_settingsWork`, a `SerialWork` of their own (never behind a stuck USB transfer on `_work`):
+    `AppSettings.Update`, then the same change in memory, then `ApplyOutputs`.
+  - Tray menu **Desktop widget**: Show widget, Layer (On desktop / Normal window / Always on top), Click-through, Move widget, Reset position.
+- **Editor:** status bar button **Desktop widget** -> `OutputsWindow` (show, layer, click-through). Saves with `AppSettings.Update` on its own
+  `SerialWork`, then posts `RELOAD` (explicit = full reload: the USB display restarts once; the watcher alone would apply it as `OutputsOnly`).
+
+## CR2 tests and checks
+
+- `OutputPlanDiffTests` (5), `WidgetControllerTests` (20), `SettingsReloadTests` (12). New scan rule `pump-stop`.
+- Mutation checks, each caught: placement change recreates (3 fail), no pending place (1), reload always full (4), pump stopped with
+  `Dispose` in `WidgetForm` (scan rule), drag not clamped (1).
+- Full suite: 1134 passed, 3 runs. Release build 0 errors.
+- **By eye** (a scratch harness drove the built `OutputHost`/`WidgetForm`; the installed tray was running, so the built tray app was not started):
+  widget drawn crisp at 1x and 1.5x (`PrintWindow`); Desktop layer directly above the desktop window, `TOOLWINDOW` + `NOACTIVATE`, never foreground;
+  TopMost + click-through styles set; theme 320x240 resized the window; `WM_EXITSIZEMOVE` saved a monitor-relative place and the older plan did not
+  pull it back; on a 125 % monitor it kept its physical size and offset; switched off -> window gone.
+
+## CR2: not verified here (needs hands/eyes)
+
+- The real tray app with the widget (the installed tray was running), its menu at PerMonitorV2, the editor's `OutputsWindow`.
+- A real mouse drag across monitors (`WM_DPICHANGED` during the move loop), clicks passing through, Win+D, sleep/wake, unplugging a monitor.
+
+## CR2 known limits
+
+- Win+D ("show desktop") hides the Desktop-layer widget like other windows until a window is restored (accepted).
+- Opaque only (per-pixel alpha is a follow-up). No UI for `Scale` (settings.json only).
+- A live theme's new size is picked up at the next 2 s tick; the pump still renders 10 times a second when nothing changed (L4, CR3).
+- The editor's `RELOAD` restarts the USB display once per widget option change.
