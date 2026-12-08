@@ -752,6 +752,14 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             case ControlVerb.Pause: _ui.BeginInvoke(() => SetPaused(true)); return "OK";
             case ControlVerb.Resume: _ui.BeginInvoke(() => SetPaused(false)); return "OK";
             case ControlVerb.Exit: _ui.BeginInvoke(Quit); return "OK";
+            // the editor's "Show on" flyout: the same as the tray menu's Move widget and Reset position
+            case ControlVerb.WidgetMove:
+                if (!Volatile.Read(ref _settings).Outputs.Widget.Enabled) return ControlCommand.WidgetOffReply;
+                _ui.BeginInvoke(() => _outputs.BeginMove());
+                return "OK";
+            case ControlVerb.WidgetReset:
+                _ui.BeginInvoke(() => _outputs.ResetPosition(Volatile.Read(ref _settings).Outputs.Widget.Placement.Scale));
+                return "OK";
             case ControlVerb.Brightness:
                 lock (_gate) { _brightness = Math.Clamp(cmd.Number, 0, 7); _pusher?.SetBrightness(_brightness); }
                 return "OK";

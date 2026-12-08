@@ -7,14 +7,21 @@ public sealed class UndoManager
     private readonly List<string> _undo = new();
     private readonly Stack<string> _redo = new();
     private string _current;
+    private string _saved;   // the state the file on disk has (or the starting state of a theme never saved)
 
-    public UndoManager(string initial) => _current = initial;
+    public UndoManager(string initial) { _current = initial; _saved = initial; }
 
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
 
-    /// <summary>Forget all history and start from a new baseline (new/open/import).</summary>
-    public void Reset(string snapshot) { _undo.Clear(); _redo.Clear(); _current = snapshot; }
+    /// <summary>
+    /// True when the recorded state differs from the last save (or from the theme as it was opened). Undoing back to the
+    /// saved state makes it false again. Edits not committed yet (the editor waits a moment) are not counted.
+    /// </summary>
+    public bool HasUnsavedChanges => _current != _saved;
+
+    /// <summary>Forget all history and start from a new baseline (new/open/import), which counts as saved.</summary>
+    public void Reset(string snapshot) { _undo.Clear(); _redo.Clear(); _current = snapshot; _saved = snapshot; }
 
     /// <summary>Change the baseline without creating an undo step (e.g. save normalising image paths).</summary>
     public void Rebase(string snapshot) => _current = snapshot;
@@ -28,6 +35,7 @@ public sealed class UndoManager
     public void AfterSave(string snapshot, bool themeMoved)
     {
         if (themeMoved) Reset(snapshot); else Rebase(snapshot);
+        _saved = snapshot;
     }
 
     /// <summary>Records a new state. Returns true if it differed from the last one.</summary>
