@@ -1,109 +1,225 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Glance.App.App"
-             RequestedThemeVariant="Dark">
+             RequestedThemeVariant="Default">
 
+  <!--
+    Design tokens of the editor (see docs/design/editor-redesign.md). Every window takes its colours, type and radii from here
+    or from Glance.App.Ui.Tokens (sizes, glyphs). Light and dark follow Windows' app mode. The accent brushes
+    (Glance.Accent*) and Fluent's SystemAccentColor* are filled in at start-up from the Windows accent colour (App.ApplyAccent).
+  -->
   <Application.Resources>
-    <Color x:Key="AccentColor">#FF4F8CFF</Color>
-    <SolidColorBrush x:Key="AppBg">#0D0F14</SolidColorBrush>
-    <SolidColorBrush x:Key="CardBg">#151922</SolidColorBrush>
-    <SolidColorBrush x:Key="CardBorder">#232A37</SolidColorBrush>
-    <SolidColorBrush x:Key="Chip">#1E2430</SolidColorBrush>
-    <SolidColorBrush x:Key="ChipHover">#283041</SolidColorBrush>
-    <SolidColorBrush x:Key="AccentBrush">#4F8CFF</SolidColorBrush>
-    <SolidColorBrush x:Key="MutedText">#8C96A8</SolidColorBrush>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="Glance.Chrome">#202020</SolidColorBrush>      <!-- top bar, side panels, dialogs -->
+          <SolidColorBrush x:Key="Glance.Stage">#181818</SolidColorBrush>       <!-- the neutral backdrop behind the design -->
+          <SolidColorBrush x:Key="Glance.Raised">#2B2B2B</SolidColorBrush>      <!-- rows that need a surface of their own -->
+          <SolidColorBrush x:Key="Glance.Divider">#333333</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Hover">#14FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Pressed">#0CFFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text1">#F2F2F2</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text2">#BDBDBD</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text3">#8F8F8F</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Ok">#6CCB5F</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Warn">#FCE100</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Error">#FF99A4</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Idle">#7A7A7A</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Bezel">#0A0A0A</SolidColorBrush>       <!-- the LCD module / monitor frame -->
+          <SolidColorBrush x:Key="Glance.BezelEdge">#3A3A3A</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="Glance.Chrome">#F3F3F3</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Stage">#E4E4E4</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Raised">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Divider">#DCDCDC</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Hover">#0F000000</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Pressed">#08000000</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text1">#1B1B1B</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text2">#5A5A5A</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Text3">#707070</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Ok">#0F7B0F</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Warn">#9D5D00</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Error">#C42B1C</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Idle">#8A8A8A</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.Bezel">#161616</SolidColorBrush>
+          <SolidColorBrush x:Key="Glance.BezelEdge">#454545</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <!-- Fluent's own radius and type tokens: 4 for controls, 8 for flyouts and dialogs; 13 px body text -->
+      <CornerRadius x:Key="ControlCornerRadius">4</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">8</CornerRadius>
+      <x:Double x:Key="ControlContentThemeFontSize">13</x:Double>
+      <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Segoe UI, fonts:Inter#Inter</FontFamily>
+      <FontFamily x:Key="Glance.IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    </ResourceDictionary>
   </Application.Resources>
 
   <Application.Styles>
-    <FluentTheme>
-      <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#FF4F8CFF" RegionColor="#FF0D0F14" />
-      </FluentTheme.Palettes>
-    </FluentTheme>
+    <FluentTheme />
     <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
 
     <Style Selector="Window">
-      <Setter Property="Background" Value="{StaticResource AppBg}" />
+      <Setter Property="Background" Value="{DynamicResource Glance.Chrome}" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text1}" />
+      <Setter Property="FontFamily" Value="{DynamicResource ContentControlThemeFontFamily}" />
+      <Setter Property="FontSize" Value="13" />
     </Style>
 
-    <!-- Cards -->
-    <Style Selector="Border.card">
-      <Setter Property="Background" Value="{StaticResource CardBg}" />
-      <Setter Property="BorderBrush" Value="{StaticResource CardBorder}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="14" />
-      <Setter Property="Padding" Value="12" />
-    </Style>
-
-    <!-- Section captions -->
-    <Style Selector="TextBlock.caption">
-      <Setter Property="FontSize" Value="11" />
+    <!-- Type scale: title 20, subtitle 15, section 13 semibold, body 13, caption 12. Sentence case everywhere. -->
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontSize" Value="20" />
       <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="LetterSpacing" Value="1" />
-      <Setter Property="Foreground" Value="{StaticResource MutedText}" />
+    </Style>
+    <Style Selector="TextBlock.subtitle">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.secondary">
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text2}" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text2}" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text3}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.glyph">
+      <Setter Property="FontFamily" Value="{DynamicResource Glance.IconFont}" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.accent">
+      <Setter Property="Foreground" Value="{DynamicResource Glance.AccentText}" />
     </Style>
 
-    <!-- Buttons -->
-    <Style Selector="Button">
-      <Setter Property="Background" Value="{StaticResource Chip}" />
-      <Setter Property="CornerRadius" Value="9" />
-      <Setter Property="Padding" Value="12,7" />
-      <Setter Property="BorderThickness" Value="0" />
+    <!-- Surfaces: separated by tone and spacing, not by a bordered card -->
+    <Style Selector="Border.stage">
+      <Setter Property="Background" Value="{DynamicResource Glance.Stage}" />
     </Style>
-    <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource ChipHover}" />
+    <Style Selector="Border.divider">
+      <Setter Property="Background" Value="{DynamicResource Glance.Divider}" />
     </Style>
-    <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-    </Style>
-    <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#7A2A33" />
+    <Style Selector="Border.raised">
+      <Setter Property="Background" Value="{DynamicResource Glance.Raised}" />
+      <Setter Property="CornerRadius" Value="8" />
     </Style>
 
-    <Style Selector="ToggleButton">
-      <Setter Property="Background" Value="{StaticResource Chip}" />
-      <Setter Property="CornerRadius" Value="9" />
-      <Setter Property="Padding" Value="14,7" />
-      <Setter Property="BorderThickness" Value="0" />
+    <!-- Quiet buttons: icon-only toolbar buttons and list-like rows (Add). The accent is kept for the primary action (Fluent's Button.accent). -->
+    <Style Selector="Button.icon, Button.quiet, ToggleButton.quiet">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
-    <Style Selector="ToggleButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource ChipHover}" />
+    <Style Selector="Button.icon">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="ToggleButton:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-      <Setter Property="Foreground" Value="White" />
+    <Style Selector="Button.quiet">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="8,6" />
     </Style>
-    <Style Selector="ToggleButton:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#6A9CFF" />
+    <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.quiet:pointerover /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.quiet:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.Hover}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.icon:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.quiet:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.Pressed}" />
+    </Style>
+    <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.quiet:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
 
-    <!-- Inputs -->
-    <Style Selector="TextBox">
-      <Setter Property="CornerRadius" Value="9" />
-      <Setter Property="Background" Value="{StaticResource Chip}" />
+    <!-- "Show on" outputs: quiet until switched on, then a tint of the accent -->
+    <Style Selector="Button.output">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Glance.Divider}" />
+      <Setter Property="Padding" Value="10,4,8,4" />
+      <Setter Property="MinHeight" Value="40" />
     </Style>
-    <Style Selector="NumericUpDown">
-      <Setter Property="CornerRadius" Value="9" />
+    <Style Selector="Button.output.on">
+      <Setter Property="Background" Value="{DynamicResource Glance.AccentSubtle}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
-    <Style Selector="ComboBox">
-      <Setter Property="CornerRadius" Value="9" />
+    <Style Selector="Button.output:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.Hover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Glance.Divider}" />
+    </Style>
+    <Style Selector="Button.output.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.AccentSubtle}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Glance.AccentFill}" />
     </Style>
 
-    <!-- Lists -->
+    <!-- "Show edits live": quiet like the output buttons while off, Fluent's accent fill while on -->
+    <Style Selector="ToggleButton.live">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Glance.Divider}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="MinHeight" Value="40" />
+    </Style>
+    <Style Selector="ToggleButton.live:pointerover:not(:checked) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.Hover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Glance.Divider}" />
+    </Style>
+
+    <!-- Page tabs: text with an accent underline under the page being edited -->
+    <Style Selector="Button.tab">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Padding" Value="10,6,10,0" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text2}" />
+    </Style>
+    <Style Selector="Button.tab.active">
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text1}" />
+    </Style>
+    <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.Hover}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.Text1}" />
+    </Style>
+
+    <!-- Filter chips (sensor picker, gallery) -->
+    <Style Selector="ToggleButton.chip">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Margin" Value="0,0,4,4" />
+    </Style>
+    <Style Selector="ToggleButton.chip:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.AccentFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource Glance.OnAccent}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+
+    <!-- Lists: selection is a tint of the accent -->
     <Style Selector="ListBox">
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="ListBoxItem">
-      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Margin" Value="0,1" />
-      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="Padding" Value="8,5" />
     </Style>
-
-    <!-- Status chips -->
-    <Style Selector="Border.chip">
-      <Setter Property="Background" Value="{StaticResource Chip}" />
-      <Setter Property="CornerRadius" Value="999" />
-      <Setter Property="Padding" Value="10,4" />
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.AccentSubtle}" />
     </Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Glance.AccentSubtle}" />
+    </Style>
+    <!-- Keyboard focus: Fluent's own focus ring (shown for keyboard focus only) is kept on every control. -->
   </Application.Styles>
 </Application>

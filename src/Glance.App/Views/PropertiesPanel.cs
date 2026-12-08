@@ -1,18 +1,27 @@
 using System.ComponentModel;
 using System.Reflection;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Glance.App.Ui;
+using Glance.Core.Editing;
+using Glance.Core.Outputs;
+using Glance.Core.Sensors;
 using Glance.Core.Themes;
 
 namespace Glance.App.Views;
 
-/// <summary>Builds an editor for the selected widget (or the theme itself). Editors stay in sync with the model while dragging.</summary>
+/// <summary>
+/// The inspector on the right: the selected widget's properties, or "Screen" (the theme's name, size and background) when
+/// nothing is selected. Rows are built by reflection from <see cref="Widget"/> / <see cref="Theme"/> property names, so those
+/// names must stay in sync. Editors stay in sync with the model while dragging.
+/// </summary>
 public sealed class PropertiesPanel : ScrollViewer
 {
-    private readonly StackPanel _stack = new() { Spacing = 6, Margin = new Thickness(10) };
+    private readonly StackPanel _stack = new() { Spacing = Tokens.S2 };
     private readonly Dictionary<string, Action> _updaters = new();
     private ObservableObject? _target;
     private bool _suppress;
@@ -22,6 +31,12 @@ public sealed class PropertiesPanel : ScrollViewer
     /// <summary>Asks the host to show a file picker; returns the chosen path or null.</summary>
     public Func<Task<string?>>? PickImage { get; set; }
     public Func<Task<string?>>? PickFont { get; set; }
+    /// <summary>Opens the sensor picker for the selected widget (the host assigns the sensor).</summary>
+    public Func<Task>? ChooseSensor { get; set; }
+    /// <summary>The sensor with this id on this PC, or null.</summary>
+    public Func<string, SensorInfo?>? FindSensor { get; set; }
+    /// <summary>This PC's monitors, for the screen size list (read off the UI thread by the host).</summary>
+    public Func<IReadOnlyList<NamedMonitor>>? Monitors { get; set; }
 
     private static readonly Lazy<string[]> Fonts = new(() =>
         Avalonia.Media.FontManager.Current.SystemFonts.Select(f => f.Name).Distinct().OrderBy(n => n).ToArray());
@@ -34,8 +49,7 @@ public sealed class PropertiesPanel : ScrollViewer
         Content = _stack;
         HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
         VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
-        // same thin overlay scrollbar as every other scroll area in the app (the default), so no custom bar settings here
-        _stack.Margin = new Thickness(10, 10, 14, 10);   // keeps the overlay bar off the fields
+        _stack.Margin = new Thickness(Tokens.S4, Tokens.S4, Tokens.S4 + 2, Tokens.S5);   // keeps the overlay scrollbar off the fields
     }
 
     private Theme? _theme;
@@ -50,56 +64,70 @@ public sealed class PropertiesPanel : ScrollViewer
         if (w is null)
         {
             _target = theme;
-            Header("Theme");
-            Text("Name", "Name"); Num("Width", "Width", 1, 4096, 1); Num("Height", "Height", 1, 4096, 1);
-            ColorRow("Background", "BackgroundColor");
-            Hint("Click a widget in the preview or the layer list to edit it.");
+            Title(Kit.Glyph(Glyphs.Monitor, 18), "Screen", "Click a widget on the screen to change it. Drag to move it, arrow keys nudge it (Shift for 10 px).");
+            Section("Theme");
+            Text("Name", "Name");
+            Section("Size");
+            var refill = SizeRow();
+            Num("Width", "Width", 1, 4096, 1); Num("Height", "Height", 1, 4096, 1);
+            void Chain(string prop) { var prev = _updaters[prop]; _updaters[prop] = () => { prev(); refill(); }; }
+            Chain("Width"); Chain("Height");
+            Hint("Widgets keep their places when the size changes; drag or resize them to suit.");
+            Section("Background");
+            ColorRow("Colour", "BackgroundColor");
         }
         else
         {
             _target = w;
-            Header(w.Kind.ToString());
+            Title(Kit.KindIcon(w.Kind, 18), Kit.KindName(w.Kind), Kit.KindHint(w.Kind));
             Text("Name", "Name"); Check("Visible", "Visible"); Text("Group", "Group");
-            Num("X", "X", -2000, 4000, 1); Num("Y", "Y", -2000, 4000, 1);
             switch (w.Kind)
             {
                 case WidgetKind.Text:
-                    Text("Text", "Text"); FontRows(); ColorRow("Colour", "Color"); break;
+                    Section("Content"); Text("Text", "Text");
+                    Position(false); FontRows(); Section("Colour"); ColorRow("Colour", "Color"); break;
                 case WidgetKind.Sensor:
-                    Text("Label", "Text"); Text("Sensor", "SensorId"); Hint("Double-click a sensor in the list on the right to assign it.");
+                    Section("Content"); Text("Label", "Text"); SensorRows();
                     Text("Format", "Format"); Text("Unit", "Unit"); Num("Multiplier", "Multiplier", -1000000, 1000000, 1);
-                    FontRows(); ColorRow("Colour", "Color"); Thresholds(); break;
+                    Position(false); FontRows(); Section("Colour"); ColorRow("Colour", "Color"); Thresholds(); break;
                 case WidgetKind.Gauge:
-                    Num("Width", "Width", 4, 4000, 1); Num("Height", "Height", 4, 4000, 1);
-                    Text("Sensor", "SensorId"); Hint("Double-click a sensor in the list on the right to assign it.");
+                    Section("Content"); SensorRows();
                     Text("Caption", "Text"); Text("Unit", "Unit"); Text("Format", "Format");
                     Num("Min", "Min", -100000, 100000, 1); Num("Max", "Max", -100000, 100000, 1); Num("Multiplier", "Multiplier", -1000000, 1000000, 1);
+                    Position(true);
+                    Section("Shape");
                     Num("Thickness", "Thickness", 1, 200, 1); Num("Start angle", "StartAngle", -360, 360, 5); Num("Sweep", "Sweep", 10, 360, 5);
                     Hint("Sweep 270 with start 135 is a classic gauge; sweep 360 with start -90 is a full ring.");
-                    FontRows(); ColorRow("Arc", "Color"); ColorRow("Track", "BackColor"); ColorRow("Text", "TextColor"); Thresholds(); break;
+                    FontRows();
+                    Section("Colour"); ColorRow("Arc", "Color"); ColorRow("Track", "BackColor"); ColorRow("Text", "TextColor"); Thresholds(); break;
                 case WidgetKind.Graph:
-                    Num("Width", "Width", 4, 4000, 1); Num("Height", "Height", 4, 4000, 1);
-                    Text("Sensor", "SensorId"); Hint("Double-click a sensor in the list on the right to assign it.");
+                    Section("Content"); SensorRows();
                     Num("Min", "Min", -100000, 100000, 1); Num("Max", "Max", -100000, 100000, 1);
                     Hint("Set Min and Max equal (for example both 0) to fit the graph to the data automatically.");
                     Num("Multiplier", "Multiplier", -1000000, 1000000, 1); Num("History (s)", "HistorySeconds", 5, 900, 5);
-                    Num("Line width", "Thickness", 1, 12, 0.5); Check("Grid lines", "ShowGrid");
-                    ColorRow("Line", "Color"); ColorRow("Grid", "BackColor"); Thresholds(); break;
+                    Position(true);
+                    Section("Line"); Num("Line width", "Thickness", 1, 12, 0.5); Check("Grid lines", "ShowGrid");
+                    Section("Colour"); ColorRow("Line", "Color"); ColorRow("Grid", "BackColor"); Thresholds(); break;
                 case WidgetKind.Clock:
-                    Text("Format", "Text"); FontRows(); ColorRow("Colour", "Color"); break;
+                    Section("Content"); Text("Format", "Text");
+                    Hint("For example HH:mm, HH:mm:ss, dd.MM.yyyy or dddd.");
+                    Position(false); FontRows(); Section("Colour"); ColorRow("Colour", "Color"); break;
                 case WidgetKind.Bar:
-                    Num("Width", "Width", 1, 4000, 1); Num("Height", "Height", 1, 4000, 1);
-                    Text("Sensor", "SensorId"); Hint("Double-click a sensor in the list on the right to assign it.");
+                    Section("Content"); SensorRows();
                     Num("Min", "Min", -100000, 100000, 1); Num("Max", "Max", -100000, 100000, 1);
-                    Num("Corner radius", "CornerRadius", 0, 200, 1); Check("Vertical", "Vertical"); ColorRow("Fill", "Color"); ColorRow("Track", "BackColor"); Thresholds(); break;
+                    Position(true);
+                    Section("Shape"); Num("Corner radius", "CornerRadius", 0, 200, 1); Check("Vertical", "Vertical");
+                    Section("Colour"); ColorRow("Fill", "Color"); ColorRow("Track", "BackColor"); Thresholds(); break;
                 case WidgetKind.Image:
-                    Num("Width", "Width", 1, 4000, 1); Num("Height", "Height", 1, 4000, 1);
+                    Section("Content");
                     Text("File", "ImagePath"); PathProblem("ImagePath"); BrowseButton();
+                    Hint("PNG, JPG, animated GIF and video (MP4, WebM, MKV and more; video needs FFmpeg).");
                     EnumRow("Fit", "Fit"); Num("Opacity %", "Opacity", 0, 100, 5);
-                    Hint("Supports PNG, JPG, animated GIF and video (MP4, WebM, MKV...; video needs FFmpeg)."); break;
+                    Position(true); break;
                 case WidgetKind.Panel:
-                    Num("Width", "Width", 1, 4000, 1); Num("Height", "Height", 1, 4000, 1);
-                    Num("Corner radius", "CornerRadius", 0, 200, 1); ColorRow("Colour", "Color"); break;
+                    Position(true);
+                    Section("Shape"); Num("Corner radius", "CornerRadius", 0, 200, 1);
+                    Section("Colour"); ColorRow("Colour", "Color"); break;
             }
         }
         _target.PropertyChanged += OnModelChanged;
@@ -126,6 +154,31 @@ public sealed class PropertiesPanel : ScrollViewer
         Edited?.Invoke(prop);
     }
 
+    private void Title(Control icon, string title, string hint)
+    {
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { icon, Kit.Text(title, "subtitle") } };
+        _stack.Children.Add(head);
+        var h = Kit.Text(hint, "hint");
+        h.Margin = new Thickness(0, 0, 0, Tokens.S2);
+        _stack.Children.Add(h);
+    }
+
+    private void Section(string title)
+    {
+        var t = Kit.Text(title, "section");
+        t.Margin = new Thickness(0, Tokens.S3, 0, 0);
+        _stack.Children.Add(t);
+    }
+
+    /// <summary>X and Y (and width and height for widgets that have a box; text widgets size by their font).</summary>
+    private void Position(bool box)
+    {
+        Section("Position and size");
+        Num("X", "X", -2000, 4000, 1); Num("Y", "Y", -2000, 4000, 1);
+        if (box) { Num("Width", "Width", 1, 4000, 1); Num("Height", "Height", 1, 4000, 1); }
+    }
+
     private void EnumRow(string label, string prop)
     {
         var type = Prop(prop).PropertyType;
@@ -135,7 +188,6 @@ public sealed class PropertiesPanel : ScrollViewer
         Row(label, combo);
     }
 
-    private void Header(string t) => _stack.Children.Add(new TextBlock { Text = t.ToUpperInvariant(), FontWeight = FontWeight.Bold, Opacity = 0.6, Margin = new Thickness(0, 0, 0, 4) });
     /// <summary>
     /// A warning under a file path box that says why the file is not shown when Glance refuses the path (a network or
     /// device path, or one that depends on the current drive; see <see cref="Theme.AssetProblem"/>). Hidden otherwise.
@@ -143,7 +195,8 @@ public sealed class PropertiesPanel : ScrollViewer
     /// </summary>
     private void PathProblem(string prop)
     {
-        var tb = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.Parse("#FFB74D")) };
+        var tb = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        tb.Res(TextBlock.ForegroundProperty, "Glance.Warn");
         void Update()
         {
             var why = _theme?.AssetProblem(Prop(prop).GetValue(_target) as string ?? "");
@@ -156,16 +209,13 @@ public sealed class PropertiesPanel : ScrollViewer
         _stack.Children.Add(tb);
     }
 
-    private void Hint(string t) => _stack.Children.Add(new TextBlock { Text = t, Opacity = 0.55, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+    private void Hint(string t) => _stack.Children.Add(Kit.Text(t, "hint"));
 
     private void Row(string label, Control editor)
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("92,*") };
-        g.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 });
-        Grid.SetColumn(editor, 1);
         editor.HorizontalAlignment = HorizontalAlignment.Stretch;
-        g.Children.Add(editor);
-        _stack.Children.Add(g);
+        AutomationProperties.SetName(editor, label);
+        _stack.Children.Add(Kit.Row(label, editor));
     }
 
     private void Text(string label, string prop)
@@ -180,10 +230,14 @@ public sealed class PropertiesPanel : ScrollViewer
     {
         var nud = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, FormatString = "0.##",
             Value = Convert.ToDecimal(Prop(prop).GetValue(_target)) };
+        nud.FontFeatures = TabularFigures;
         nud.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.ValueProperty && nud.Value is { } v) Set(prop, (double)v); };
         _updaters[prop] = () => { var v = Convert.ToDecimal(Prop(prop).GetValue(_target)); if (nud.Value != v) nud.Value = v; };
         Row(label, nud);
     }
+
+    /// <summary>Numbers line up in columns (tabular figures).</summary>
+    private static readonly FontFeatureCollection TabularFigures = new() { FontFeature.Parse("tnum") };
 
     private void Check(string label, string prop)
     {
@@ -204,10 +258,43 @@ public sealed class PropertiesPanel : ScrollViewer
         Row(label, cp);
     }
 
+    /// <summary>
+    /// The sensor: a button that shows the chosen sensor by name and opens the sensor picker, and its id (which can be typed or
+    /// pasted, for example from another theme).
+    /// </summary>
+    private void SensorRows()
+    {
+        var name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        var detail = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        detail.Res(TextBlock.ForegroundProperty, "Glance.Text2");
+        var chevron = Kit.Glyph(Glyphs.ChevronDown, 10);
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Tokens.S2 };
+        content.Children.Add(new StackPanel { Children = { name, detail } });
+        Grid.SetColumn(chevron, 1);
+        content.Children.Add(chevron);
+        var choose = new Button { Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 5) };
+        choose.Click += async (_, _) => { if (ChooseSensor is { } c) await c(); };
+        void Update()
+        {
+            var id = Prop("SensorId").GetValue(_target) as string ?? "";
+            var info = id.Length == 0 ? null : FindSensor?.Invoke(id);
+            name.Text = id.Length == 0 ? "Choose sensor..." : info?.Name ?? "Sensor not found on this PC";
+            detail.Text = info is null ? (id.Length == 0 ? "Nothing chosen yet" : "Choose another one") : $"{info.Hardware}, {info.Type.ToLowerInvariant()}";
+            detail.IsVisible = true;
+            ToolTip.SetTip(choose, id.Length == 0 ? "Choose the sensor this widget shows" : id);
+        }
+        Update();
+        Row("Sensor", choose);
+        AutomationProperties.SetName(choose, "Choose sensor");
+        Text("Sensor id", "SensorId");
+        var previous = _updaters["SensorId"];
+        _updaters["SensorId"] = () => { previous(); Update(); };
+    }
+
     /// <summary>Colour changes when the value reaches the warning or critical level (0 turns a level off).</summary>
     private void Thresholds()
     {
-        Header("Colour thresholds");
+        Section("Colour thresholds");
         Num("Warn at", "WarnAt", 0, 1000000, 1); ColorRow("Warn colour", "WarnColor");
         Num("Critical at", "CritAt", 0, 1000000, 1); ColorRow("Critical colour", "CritColor");
         Hint("Levels are in the displayed unit (after the multiplier). 0 turns a level off.");
@@ -215,6 +302,7 @@ public sealed class PropertiesPanel : ScrollViewer
 
     private void FontRows()
     {
+        Section("Text style");
         var combo = new ComboBox { ItemsSource = Fonts.Value, SelectedItem = Prop("FontFamily").GetValue(_target) as string, MaxDropDownHeight = 300 };
         combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is string s) Set("FontFamily", s); };
         _updaters["FontFamily"] = () => combo.SelectedItem = Prop("FontFamily").GetValue(_target) as string;
@@ -222,17 +310,48 @@ public sealed class PropertiesPanel : ScrollViewer
         Num("Size", "FontSize", 4, 400, 1);
         Check("Bold", "Bold");
         Check("Italic", "Italic");
+        EnumRow("Align", "Align");
         Text("Font file", "FontFile");
         PathProblem("FontFile");
         BrowseButton("FontFile", "Use a font file...", PickFont);
         Hint("A font file (.ttf, .otf) replaces the font above and is saved and exported with the theme. Clear the box to go back to the installed font.");
-        EnumRow("Align", "Align");
     }
 
-    private void BrowseButton(string prop = "ImagePath", string label = "Browse for image...", Func<Task<string?>>? pick = null)
+    /// <summary>Screen size presets: the usual LCDs, Full HD and this PC's monitors (<see cref="ScreenSizes"/>).</summary>
+    private Action SizeRow()
+    {
+        var combo = new ComboBox { MaxDropDownHeight = 360 };
+        List<ScreenSize> sizes = new();
+        bool syncing = false;
+        void Fill()
+        {
+            if (_theme is not { } theme) return;
+            syncing = true;
+            sizes = ScreenSizes.All(Monitors?.Invoke() ?? Array.Empty<NamedMonitor>()).ToList();
+            var labels = sizes.Select(s => s.Label).ToList();
+            int match = ScreenSizes.IndexOf(sizes, theme.Width, theme.Height);
+            if (match < 0) { labels.Add(ScreenSizes.CustomLabel(theme.Width, theme.Height)); match = labels.Count - 1; }
+            combo.ItemsSource = labels;
+            combo.SelectedIndex = match;
+            syncing = false;
+        }
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (syncing || _theme is null || combo.SelectedIndex < 0 || combo.SelectedIndex >= sizes.Count) return;
+            var s = sizes[combo.SelectedIndex];
+            _theme.Width = s.Width; _theme.Height = s.Height;   // widgets keep their positions; the preview resizes on the next frame
+            Edited?.Invoke("Size");
+        };
+        combo.DropDownOpened += (_, _) => { if (!syncing) Fill(); };   // monitors may have changed since
+        Fill();
+        Row("Preset", combo);
+        return Fill;
+    }
+
+    private void BrowseButton(string prop = "ImagePath", string label = "Choose a picture or video...", Func<Task<string?>>? pick = null)
     {
         pick ??= PickImage;
-        var b = new Button { Content = label };
+        var b = new Button { Content = label, Margin = new Thickness(Tokens.RowLabel, 0, 0, 0) };
         b.Click += async (_, _) =>
         {
             if (pick is null) return;

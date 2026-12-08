@@ -215,7 +215,8 @@ public class UiThreadBlockingScanTests
     {
         // The tray's folder watcher applies an Outputs-only change within about a second, without reading the theme again or
         // restarting the USB display; a RELOAD forces a full reload for every click.
-        var file = Path.Combine(SourceRoot(), "Glance.App", "Views", "OutputsWindow.cs");
+        // (the widget and screen options moved from OutputsWindow into the "Show on" flyouts in the editor redesign)
+        var file = Path.Combine(SourceRoot(), "Glance.App", "Views", "ShowOnBar.cs");
         var code = UiThreadScanner.Sanitize(File.ReadAllText(file));
         Assert.DoesNotMatch(new Regex(@"ControlCommand\s*\.\s*Reload\b"), code);
     }

@@ -55,6 +55,10 @@ public static class RunnerClient
     [WorkerThread]   // waits up to the timeout for the queue to drain
     public static bool CloseLink(TimeSpan timeout) => !LinkLazy.IsValueCreated || Link.Close(timeout);
 
+    /// <summary>What the tray app's display shows (page n of m), from its STATUS answer; null when no tray app answers.</summary>
+    [WorkerThread]   // a STATUS round trip on the link (bounded)
+    public static Glance.Core.Outputs.TrayDisplayStatus? DisplayStatus() => Glance.Core.Outputs.TrayDisplayStatus.Parse(Link.Send(ControlCommand.Status));
+
     /// <summary>Starts the tray app with the editor's own (normal) rights.</summary>
     [WorkerThread]   // looks for the exe (in a development build also the build output) and starts it through ShellExecute
     public static bool Launch()

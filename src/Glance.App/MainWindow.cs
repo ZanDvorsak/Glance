@@ -30,36 +30,14 @@ using AppTheme = Glance.Core.Themes.Theme;
 
 namespace Glance.App;
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     private double _scale = 1.5;            // current preview zoom (pixels per theme pixel)
     private string _zoom = "Fit";           // "Fit" or a percentage like "150%"
 
-    // pages and screen size
-    private readonly WrapPanel _pageChips = new();
-    private readonly TextBox _pageName = new() { Width = 130 };
-    private readonly NumericUpDown _pageDuration = new() { Width = 110, Minimum = 1, Maximum = 3600, Increment = 1, Value = 10, FormatString = "0" };
-    private readonly CheckBox _autoRotate = new() { Content = "Rotate pages automatically", IsChecked = true };
-    private readonly ComboBox _screenCombo = new() { MinWidth = 250 };
-    private readonly ComboBox _zoomCombo = new() { Width = 90, ItemsSource = new[] { "Fit", "50%", "100%", "150%", "200%", "300%" }, SelectedIndex = 0 };
-    private Border _stage = null!;
-    private bool _syncingPageBar;
     private VirtualDisplayWindow? _virtual;
     private readonly List<FramePump> _virtualPumps = new();   // every virtual display's pump until it has stopped: the exit stops them before the sensors go
     private long _themeVersion;   // bumped by every edit: the virtual display's pump redraws only when it changes (the theme is edited in place)
-
-    private sealed record ScreenPreset(string Label, int W, int H);
-    private static readonly ScreenPreset[] ScreenPresets =
-    {
-        new("Mini LCD · 480 × 320 (your display)", 480, 320),
-        new("Small LCD · 320 × 240", 320, 240),
-        new("Wide LCD · 480 × 272", 480, 272),
-        new("Tall LCD · 320 × 480", 320, 480),
-        new("7\" display · 800 × 480", 800, 480),
-        new("10\" display · 1024 × 600", 1024, 600),
-        new("HD monitor · 1280 × 720", 1280, 720),
-        new("Full HD monitor · 1920 × 1080", 1920, 1080),
-    };
 
     // What reading settings.json found. Settings that stand in for an unreadable file refuse to be saved (review M1).
     private readonly SettingsRead _settingsRead = AppSettings.Read();
@@ -68,17 +46,11 @@ public sealed class MainWindow : Window
     private readonly SensorHub _hub = new();
     private readonly ThemeRenderer _renderer = new();
     private readonly PropertiesPanel _props = new();
-    private readonly SensorBrowser _sensors = new();
     private readonly ListBox _layers = new();
     private readonly Image _preview = new() { Stretch = Stretch.Fill };
-    private readonly TextBlock _status = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
-    private readonly TextBlock _sensorText = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
-    private readonly TextBlock _displayText = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Text = "Display idle" };
-    private readonly Ellipse _sensorDot = new() { Width = 8, Height = 8, Fill = Brushes.Gray };
-    private readonly Ellipse _displayDot = new() { Width = 8, Height = 8, Fill = Brushes.Gray };
-    private readonly ToggleButton _send = new() { Content = "Send to display" };
-    private readonly Button _ffmpegBtn = new() { Content = "Install FFmpeg for video", IsVisible = false };
-    private readonly TextBlock _previewCaption = new() { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly TextBlock _status = new();
+    private readonly ToggleButton _send = new();   // "Show edits live": the editor drives the outputs with its unsaved theme
+    private readonly Button _ffmpegBtn = new() { Content = "Install FFmpeg" };
 
     private AppTheme _theme;
     private string? _themePath;
@@ -125,17 +97,6 @@ public sealed class MainWindow : Window
     private Button _undoBtn = null!, _redoBtn = null!;
     private readonly Dictionary<StandardCursorType, Cursor> _cursors = new();
 
-    private static readonly Dictionary<WidgetKind, (string letter, string color)> KindStyle = new()
-    {
-        [WidgetKind.Text] = ("T", "#4F8CFF"),
-        [WidgetKind.Sensor] = ("S", "#FF9F43"),
-        [WidgetKind.Clock] = ("C", "#A78BFA"),
-        [WidgetKind.Bar] = ("B", "#34D399"),
-        [WidgetKind.Gauge] = ("G", "#22D3EE"),
-        [WidgetKind.Graph] = ("L", "#FACC15"),
-        [WidgetKind.Image] = ("I", "#F472B6"),
-        [WidgetKind.Panel] = ("P", "#94A3B8"),
-    };
 
     public MainWindow()
     {
@@ -149,7 +110,11 @@ public sealed class MainWindow : Window
         _commitTimer.Tick += (_, _) => { _commitTimer.Stop(); CommitNow(); };
         _props.PickImage = PickImageAsync;
         _props.PickFont = PickFontAsync;
-        _props.Edited += name => { if (name is "Name" or "Visible") RefreshLayers(); };
+        _props.ChooseSensor = ChooseSensorAsync;
+        _props.FindSensor = id => _hub.Snapshot.FirstOrDefault(s => s.Id == id);
+        _props.Monitors = () => _monitorsProbe.Value;
+        _props.Edited += name => { if (name is "Name" or "Visible") RefreshLayers(); UpdateTitle(); };
+        _monitorsProbe.Poke();
 
         Content = BuildLayout();
         WireEvents();
@@ -157,7 +122,7 @@ public sealed class MainWindow : Window
         RefreshLayers();
         SelectWidget(null);
         RefreshPageBar();
-        Title = "Glance - " + _theme.Name;
+        UpdateTitle();
 
         var preview = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(66) };
         preview.Tick += (_, _) => RenderPreview();
@@ -216,250 +181,7 @@ public sealed class MainWindow : Window
         StartPowerWatcher();   // blank the display at shutdown, sign-out and sleep while the editor drives it
     }
 
-    // ---- layout -------------------------------------------------------------------------------------------------
-
-    private Control BuildLayout()
-    {
-        var root = new Grid { Margin = new Thickness(14), RowSpacing = 12, RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-
-        root.Children.Add(BuildTopBar());
-
-        var body = new Grid { ColumnSpacing = 12, ColumnDefinitions = new ColumnDefinitions("250,*,380") };
-        Grid.SetRow(body, 1);
-        var left = BuildLeft(); Grid.SetColumn(left, 0);
-        var centre = BuildCentre(); Grid.SetColumn(centre, 1);
-        var right = BuildRight(); Grid.SetColumn(right, 2);
-        body.Children.Add(left); body.Children.Add(centre); body.Children.Add(right);
-        root.Children.Add(body);
-
-        var status = BuildStatusBar(); Grid.SetRow(status, 2);
-        root.Children.Add(status);
-        return root;
-    }
-
-    private Control BuildTopBar()
-    {
-        var logo = new Border
-        {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Background = new SolidColorBrush(Color.Parse("#4F8CFF")),
-            Child = new TextBlock { Text = "G", FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        };
-        var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 18, 0), Children =
-        {
-            new TextBlock { Text = "Glance", FontWeight = FontWeight.Bold, FontSize = 15 },
-            new TextBlock { Text = "Display designer", FontSize = 11, Foreground = Brush("#8C96A8") },
-        }};
-
-        var files = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };   // wraps to a second line on narrow windows
-        files.Children.Add(Btn("New", (_, _) => NewTheme()));
-        files.Children.Add(Btn("Open", async (_, _) => await OpenAsync()));
-        files.Children.Add(Btn("Save", async (_, _) => await SaveAsync(false)));
-        files.Children.Add(Btn("Save as", async (_, _) => await SaveAsync(true)));
-        files.Children.Add(Btn("Import AIDA64", async (_, _) => await ImportAidaAsync()));
-        var export = Btn("Export", async (_, _) => await ExportAsync()); ToolTip.SetTip(export, "Share this theme as a single .glance file");
-        files.Children.Add(export);
-        _fileButtons.AddRange(files.Children.OfType<Button>());   // disabled while one of them works (BeginFileWork)
-        files.Children.Add(new Border { Width = 1, Margin = new Thickness(6, 4), Background = Brush("#2B3342") });
-        _undoBtn = Btn("Undo", (_, _) => DoUndo()); ToolTip.SetTip(_undoBtn, "Undo (Ctrl+Z)");
-        _redoBtn = Btn("Redo", (_, _) => DoRedo()); ToolTip.SetTip(_redoBtn, "Redo (Ctrl+Y)");
-        files.Children.Add(_undoBtn); files.Children.Add(_redoBtn);
-        foreach (var c in files.Children.OfType<Button>()) c.Margin = new Thickness(0, 3, 6, 3);   // WrapPanel has no spacing of its own
-        UpdateUndoButtons();
-
-        var slider = new Slider { Minimum = 0, Maximum = 7, Value = _settings.Brightness, Width = 120, TickFrequency = 1, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
-        slider.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != RangeBase.ValueProperty) return;
-            _settings.Brightness = (int)Math.Round(slider.Value);
-            _pusher?.SetBrightness(_settings.Brightness);
-            if (_liveToRunner) RunnerClient.Post(ControlCommand.Brightness(_settings.Brightness));
-        };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(new TextBlock { Text = "Backlight", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("#8C96A8"), Margin = new Thickness(8, 0, 0, 0) });
-        right.Children.Add(slider);
-        _offBtn = Btn("Display off", async (_, _) => await TurnDisplayOffAsync());
-        ToolTip.SetTip(_offBtn, "Turn the display black (backlight off). Click \"Send to display\" to turn it back on.");
-        right.Children.Add(_offBtn);
-        right.Children.Add(_send);
-
-        // two columns: the file buttons take what is left and wrap onto more lines when needed; the display controls keep their own column.
-        // (A DockPanel let the two groups draw over each other on narrow windows.)
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { logo, title } };
-        var leftSide = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { brand, files } };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
-        right.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(leftSide);
-        grid.Children.Add(right);
-        return Card(grid, new Thickness(12, 9));
-    }
-
-    private Control BuildLeft()
-    {
-        var add = new UniformGrid { Columns = 2 };
-        foreach (var k in Enum.GetValues<WidgetKind>())
-        {
-            var kind = k;
-            var b = new Button
-            {
-                Margin = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Badge(kind), new TextBlock { Text = k.ToString(), VerticalAlignment = VerticalAlignment.Center } } },
-            };
-            b.Click += async (_, _) => await AddWidgetAsync(kind);
-            add.Children.Add(b);
-        }
-
-        var actions = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
-        actions.Children.Add(SmallBtn("Up", "Bring forward", (_, _) => MoveSelected(+1)));
-        actions.Children.Add(SmallBtn("Down", "Send backward", (_, _) => MoveSelected(-1)));
-        actions.Children.Add(SmallBtn("Copy", "Duplicate", (_, _) => DuplicateSelected()));
-        actions.Children.Add(SmallBtn("Group", "Group the layers selected in the list (Ctrl+click or Shift+click to select several). A group moves and resizes as one.", (_, _) => GroupSelected()));
-        actions.Children.Add(SmallBtn("Ungroup", "Split the selected widget's group back into separate widgets", (_, _) => UngroupSelected()));
-        var del = SmallBtn("Delete", "Delete (Del key)", (_, _) => DeleteSelected());
-        del.Classes.Add("danger");
-        actions.Children.Add(del);
-
-        var dock = new DockPanel();
-        var gallery = new Button
-        {
-            Content = "Widget gallery", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
-            Background = Brush("#4F8CFF"), Foreground = Brushes.White, FontWeight = FontWeight.SemiBold, Margin = new Thickness(2, 0, 2, 12),
-        };
-        ToolTip.SetTip(gallery, "Premade cards, gauges and graphs wired to your sensors");
-        gallery.Click += (_, _) => OpenGallery();
-        DockPanel.SetDock(gallery, Dock.Top); dock.Children.Add(gallery);
-        var addCap = Caption("ADD WIDGET"); addCap.Margin = new Thickness(2, 0, 0, 6);
-        DockPanel.SetDock(addCap, Dock.Top); dock.Children.Add(addCap);
-        DockPanel.SetDock(add, Dock.Top); dock.Children.Add(add);
-        var layerCap = Caption("LAYERS  ·  TOP IS FRONT"); layerCap.Margin = new Thickness(2, 14, 0, 6);
-        DockPanel.SetDock(layerCap, Dock.Top); dock.Children.Add(layerCap);
-        DockPanel.SetDock(actions, Dock.Bottom); dock.Children.Add(actions);
-        dock.Children.Add(_layers);
-
-        // On a short window the card keeps a usable height and the whole column scrolls, so the Add widget buttons stay reachable.
-        const double minColumnHeight = 640;
-        var card = Card(dock);
-        var scroll = new ScrollViewer { Content = card, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        scroll.SizeChanged += (_, e) => card.Height = Math.Max(minColumnHeight, e.NewSize.Height);
-        return scroll;
-    }
-
-    private Control BuildCentre()
-    {
-        var screen = new Border { Child = _preview, CornerRadius = new CornerRadius(6), ClipToBounds = true, Background = Brushes.Black };
-        var bezel = new Border
-        {
-            Child = screen, Padding = new Thickness(14), CornerRadius = new CornerRadius(20),
-            Background = Brush("#06070A"), BorderBrush = Brush("#2B3342"), BorderThickness = new Thickness(1),
-            BoxShadow = new BoxShadows(new BoxShadow { Blur = 40, OffsetY = 14, Color = Color.Parse("#99000000") }),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _previewCaption.Foreground = Brush("#8C96A8");
-        _previewCaption.FontSize = 12;
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Children = { bezel, _previewCaption } };
-        _stage = new Border { Child = stack };   // its size (not the preview's) drives the auto-fit zoom
-
-        var header = BuildPageHeader();
-        var dock = new DockPanel();
-        DockPanel.SetDock(header, Dock.Top);
-        dock.Children.Add(header);
-        dock.Children.Add(_stage);
-        var card = Card(dock);
-        card.Background = Brush("#10131A");
-        return card;
-    }
-
-    /// <summary>Page tabs, the current page's settings, and the screen-size and zoom controls.</summary>
-    private Control BuildPageHeader()
-    {
-        var add = Btn("+ Page", (_, _) => AddPage());
-        var dup = Btn("Duplicate", (_, _) => DuplicatePage()); ToolTip.SetTip(dup, "Copy this page");
-        var del = Btn("Delete page", (_, _) => DeletePage()); del.Classes.Add("danger");
-        var pageRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var pageButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { add, dup, del } };
-        DockPanel.SetDock(pageButtons, Dock.Right);
-        pageRow.Children.Add(pageButtons);
-        pageRow.Children.Add(_pageChips);
-
-        _pageName.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != TextBox.TextProperty || _syncingPageBar) return;
-            _theme.ActivePage.Name = _pageName.Text ?? "";
-            RebuildPageChips();
-        };
-        _pageDuration.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == NumericUpDown.ValueProperty && !_syncingPageBar && _pageDuration.Value is { } v) _theme.ActivePage.DurationSeconds = (double)v;
-        };
-        _autoRotate.IsCheckedChanged += (_, _) => { if (!_syncingPageBar) _theme.AutoRotate = _autoRotate.IsChecked == true; };
-
-        _screenCombo.SelectionChanged += (_, _) =>
-        {
-            if (_syncingPageBar || _screenCombo.SelectedIndex < 0 || _screenCombo.SelectedIndex >= ScreenPresets.Length) return;
-            var p = ScreenPresets[_screenCombo.SelectedIndex];
-            _theme.Width = p.W; _theme.Height = p.H;   // widgets keep their positions; the preview resizes on the next frame
-            _status.Text = $"Screen set to {p.W} × {p.H}. Widgets keep their positions; drag or resize them to suit.";
-        };
-        _zoomCombo.SelectionChanged += (_, _) => _zoom = _zoomCombo.SelectedItem as string ?? "Fit";
-        var virt = Btn("Virtual display", (_, _) => OpenVirtualDisplay());
-        ToolTip.SetTip(virt, "Show the theme live in its own window (for demos without the LCD)");
-
-        Control Cap(string text) { var t = new TextBlock { Text = text.ToUpperInvariant(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) }; t.Classes.Add("caption"); return t; }
-        var settings = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        void AddItem(params Control[] c) { var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 16, 6) }; foreach (var x in c) p.Children.Add(x); settings.Children.Add(p); }
-        AddItem(Cap("Page name"), _pageName);
-        AddItem(Cap("Shown for (s)"), _pageDuration);
-        AddItem(_autoRotate);
-        _pinDisplay.IsChecked = _settings.PinDisplayToPage;
-        _pinDisplay.IsCheckedChanged += (_, _) => { _settings.PinDisplayToPage = _pinDisplay.IsChecked == true; ApplyPins(); };
-        ToolTip.SetTip(_pinDisplay, "Off: the display rotates through all pages while you edit. On: it stays on the page you are editing.");
-        AddItem(_pinDisplay);
-        AddItem(Cap("Screen"), _screenCombo);
-        AddItem(Cap("Zoom"), _zoomCombo);
-        AddItem(virt);
-
-        return new StackPanel { Children = { pageRow, settings } };
-    }
-
     // ---- pages --------------------------------------------------------------------------------------------------
-
-    private void RebuildPageChips()
-    {
-        _pageChips.Children.Clear();
-        for (int i = 0; i < _theme.Pages.Count; i++)
-        {
-            int index = i;
-            var page = _theme.Pages[i];
-            var chip = new ToggleButton
-            {
-                Content = $"{i + 1}  {page.Name}", IsChecked = i == _theme.ActivePageIndex, FontSize = 12, Padding = new Thickness(12, 5),
-                Margin = new Thickness(0, 0, 6, 6), CornerRadius = new CornerRadius(999), MinHeight = 0,
-            };
-            chip.Click += (_, _) => SwitchPage(index);
-            _pageChips.Children.Add(chip);
-        }
-    }
-
-    /// <summary>Brings every page control (tabs, name, duration, rotation, screen size) in line with the theme.</summary>
-    private void RefreshPageBar()
-    {
-        _syncingPageBar = true;
-        try
-        {
-            RebuildPageChips();
-            _pageName.Text = _theme.ActivePage.Name;
-            _pageDuration.Value = (decimal)_theme.ActivePage.DurationSeconds;
-            _pageDuration.IsEnabled = _autoRotate.IsEnabled = _theme.Pages.Count > 1;
-            _autoRotate.IsChecked = _theme.AutoRotate;
-
-            var items = ScreenPresets.Select(p => p.Label).ToList();
-            int match = Array.FindIndex(ScreenPresets, p => p.W == _theme.Width && p.H == _theme.Height);
-            if (match < 0) items.Add($"Custom · {_theme.Width} × {_theme.Height}");
-            _screenCombo.ItemsSource = items;
-            _screenCombo.SelectedIndex = match >= 0 ? match : items.Count - 1;
-        }
-        finally { _syncingPageBar = false; }
-    }
 
     private void SwitchPage(int index)
     {
@@ -518,132 +240,7 @@ public sealed class MainWindow : Window
         _virtual.Show(this);
     }
 
-    private Control BuildRight()
-    {
-        var grid = new Grid { RowSpacing = 12, RowDefinitions = new RowDefinitions("2*,3*") };
-        grid.RowDefinitions[0].MinHeight = 240;   // properties
-        grid.RowDefinitions[1].MinHeight = 440;   // sensor search: chips take about 220 px, the rest is the list
-        var propsCard = Card(_props, new Thickness(0)); propsCard.ClipToBounds = true;
-        var sensorCard = Card(_sensors); Grid.SetRow(sensorCard, 1);
-        grid.Children.Add(propsCard);
-        grid.Children.Add(sensorCard);
 
-        // On a short window the two cards keep a usable minimum height and the column scrolls, instead of squeezing the sensor list away.
-        const double minColumnHeight = 700;
-        var scroll = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        scroll.SizeChanged += (_, e) => grid.Height = Math.Max(minColumnHeight, e.NewSize.Height);
-        return scroll;
-    }
-
-    private Control BuildStatusBar()
-    {
-        Border Chip(Control dot, Control text) => new() { Classes = { "chip" }, Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { dot, text } } };
-
-        _ffmpegBtn.Click += async (_, _) => await InstallFfmpegAsync();
-
-        // the status text gets the leftover width (and is trimmed with an ellipsis); the buttons and chips wrap instead of overlapping
-        var right = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var c in new Control[] { _ffmpegBtn, StatusBtn("Setup check", (_, _) => OpenSetupCheck()), StatusBtn("Widget & screen", async (_, _) => await new OutputsWindow().ShowDialog(this)), StatusBtn("Background service", async (_, _) => await new ServiceWindow().ShowDialog(this)), Chip(_displayDot, _displayText), Chip(_sensorDot, _sensorText) })
-        {
-            c.Margin = new Thickness(8, 2, 0, 2);
-            right.Children.Add(c);
-        }
-        _status.TextTrimming = TextTrimming.CharacterEllipsis;
-        var grid = new Grid { Margin = new Thickness(4, 0), ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(_status);
-        grid.Children.Add(right);
-        return grid;
-    }
-
-    // ---- small UI helpers ---------------------------------------------------------------------------------------
-
-    private static IBrush Brush(string hex) => new SolidColorBrush(Color.Parse(hex));
-
-    private static Border Card(Control child, Thickness? padding = null)
-    {
-        var b = new Border { Child = child };
-        b.Classes.Add("card");
-        if (padding is { } p) b.Padding = p;
-        return b;
-    }
-
-    private static TextBlock Caption(string text) { var t = new TextBlock { Text = text }; t.Classes.Add("caption"); return t; }
-
-    private static Control Badge(WidgetKind kind)
-    {
-        var (letter, color) = KindStyle[kind];
-        var c = Color.Parse(color);
-        return new Border
-        {
-            Width = 22, Height = 22, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(Color.FromArgb(0x33, c.R, c.G, c.B)),
-            Child = new TextBlock { Text = letter, FontSize = 11, FontWeight = FontWeight.Bold, Foreground = new SolidColorBrush(c), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        };
-    }
-
-    private static Button StatusBtn(string text, EventHandler<Avalonia.Interactivity.RoutedEventArgs> click)
-    {
-        var b = new Button { Content = text, FontSize = 12, Padding = new Thickness(11, 5) };
-        b.Click += click;
-        return b;
-    }
-
-    private static Button Btn(string text, EventHandler<Avalonia.Interactivity.RoutedEventArgs> click)
-    {
-        var b = new Button { Content = text };
-        b.Click += click;
-        return b;
-    }
-
-    private static Button SmallBtn(string text, string tip, EventHandler<Avalonia.Interactivity.RoutedEventArgs> click)
-    {
-        var b = new Button { Content = text, Margin = new Thickness(2), Padding = new Thickness(4, 6), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, FontSize = 12 };
-        ToolTip.SetTip(b, tip);
-        b.Click += click;
-        return b;
-    }
-
-    private void WireEvents()
-    {
-        _layers.SelectionMode = SelectionMode.Multiple;   // Ctrl/Shift+click several layers, then Group
-        _layers.SelectionChanged += (_, _) =>
-        {
-            if (_syncingLayers) return;
-            if (_layers.Selection.SelectedIndexes.Count > 1)
-            {
-                _status.Text = $"{_layers.Selection.SelectedIndexes.Count} layers selected. Click Group to make them move and resize together.";
-                return;
-            }
-            var idx = _layers.SelectedIndex;
-            SelectWidget(idx >= 0 ? _theme.Widgets[_theme.Widgets.Count - 1 - idx] : null, fromList: true);
-        };
-
-        _preview.PointerPressed += OnPreviewPressed;
-        _preview.PointerMoved += OnPreviewMoved;
-        _preview.PointerReleased += (_, e) =>
-        {
-            _dragging = false; _handle = Handle.None; _groupScaler = null;
-            e.Pointer.Capture(null);
-            _commitTimer.Stop(); CommitNow();      // one undo step per drag or resize
-        };
-
-        KeyDown += OnKeyDown;
-
-        _sensors.Picked += info =>
-        {
-            if (_selected is null || _selected.Kind is not (WidgetKind.Sensor or WidgetKind.Bar or WidgetKind.Gauge or WidgetKind.Graph))
-            { _status.Text = "Select a Sensor, Bar, Gauge or Graph widget first, then double-click a sensor."; return; }
-            _selected.SensorId = info.Id;
-            if (_selected.Kind is WidgetKind.Sensor or WidgetKind.Gauge) _selected.Unit = info.Unit;
-            if (_selected.Kind is WidgetKind.Bar or WidgetKind.Gauge) (_selected.Min, _selected.Max) = DefaultRange(info);
-            if (_selected.Kind == WidgetKind.Graph) (_selected.Min, _selected.Max) = (0, 0);   // fit to the data
-            if (_selected.Name is "Sensor" or "Bar" or "Gauge" or "Graph") _selected.Name = info.Name;
-            RefreshLayers();
-            _status.Text = $"Assigned: {info.Hardware} / {info.Name}";
-        };
-
-        _send.IsCheckedChanged += (_, _) => ToggleSend(_send.IsChecked == true);
-    }
 
     private static (double, double) DefaultRange(SensorInfo s) => s.Type switch
     {
@@ -713,7 +310,7 @@ public sealed class MainWindow : Window
         SelectWidget(null);
         RefreshPageBar();
         ApplyPins();
-        Title = "Glance - " + t.Name;
+        UpdateTitle();
     }
 
     // ---- undo / redo --------------------------------------------------------------------------------------------
@@ -932,7 +529,7 @@ public sealed class MainWindow : Window
                     var p = package ? ImportPackage(path, out removed) : path;   // a shared theme: unpack it first
                     return (p, ThemeFile.Load(p), removed);
                 });
-                SetTheme(read.Theme, themePath); _settings.LastTheme = themePath; _status.Text = read.Problem ?? "Opened " + themePath;
+                SetTheme(read.Theme, themePath); _settings.LastTheme = themePath; NoteRecent(themePath); _status.Text = read.Problem ?? "Opened " + themePath;
                 _importRemoved = removed;
             }
             catch (Exception ex) { _status.Text = "Could not open theme: " + ex.Message; return; }
@@ -973,6 +570,7 @@ public sealed class MainWindow : Window
         if (job.ChangedWhileSaving) { _commitTimer.Stop(); CommitNow(); }
         UpdateUndoButtons();
         _themePath = path; _settings.LastTheme = path;
+        NoteRecent(path);
         var settingsSaved = await Task.Run(() => _settings.SaveKeepingOutputs());   // reads and writes settings.json (review L1)
         _status.Text = "Saved " + path + (job.Moved ? " (undo history cleared: the theme now lives in a new folder)" : "")
                        + (job.ChangedWhileSaving ? "  Changes made while saving are not in the file yet; save again to keep them." : "")
@@ -1012,12 +610,13 @@ public sealed class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         var save = new Button { Content = "Save and close" };
+        save.Classes.Add("accent");
         var keep = new Button { Content = "Keep going" };
         save.Click += (_, _) => { saveAndClose = true; dlg.Close(); };
         keep.Click += (_, _) => dlg.Close();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Ui.Tokens.S2, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(keep); buttons.Children.Add(save);
-        var body = new StackPanel { Margin = new Thickness(18), Spacing = 14 };
+        var body = new StackPanel { Margin = new Thickness(Ui.Tokens.S5), Spacing = Ui.Tokens.S4 };
         body.Children.Add(new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
@@ -1071,6 +670,7 @@ public sealed class MainWindow : Window
                 });
                 SetTheme(res.Theme, themeFile);
                 _settings.LastTheme = themeFile;
+                NoteRecent(themeFile);
                 var settingsSaved = await Task.Run(() => _settings.SaveKeepingOutputs());
                 _status.Text = $"Imported {name} - saved to {folder}" + (settingsSaved ? "" : SettingsNotSavedNote());
             }
@@ -1299,26 +899,6 @@ public sealed class MainWindow : Window
         RefreshLayers();
     }
 
-    private void RefreshLayers()
-    {
-        _syncingLayers = true;
-        // shown front-to-back so the top of the list is the top of the picture
-        _layers.ItemsSource = _theme.Widgets.Reverse().Select(w =>
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Opacity = w.Visible ? 1 : 0.4 };
-            var badge = Badge(w.Kind); badge.Margin = new Thickness(0, 0, 10, 0);
-            var name = new TextBlock { Text = w.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(name, 1);
-            var kind = new TextBlock { Text = w.Visible ? w.Kind.ToString() : "hidden", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("#8C96A8") };
-            Grid.SetColumn(kind, 2);
-            row.Children.Add(badge); row.Children.Add(name); row.Children.Add(kind);
-            var li = new ListBoxItem { Content = row };
-            if (!string.IsNullOrEmpty(w.Group)) ToolTip.SetTip(li, "Group: " + w.Group + " (moves together; hold Alt to move one)");
-            return li;
-        }).ToList();
-        _layers.SelectedIndex = _selected is null ? -1 : _theme.Widgets.Count - 1 - _theme.Widgets.IndexOf(_selected);
-        _syncingLayers = false;
-    }
 
     private void SelectWidget(Widget? w, bool fromList = false)
     {
@@ -1338,7 +918,8 @@ public sealed class MainWindow : Window
             return double.TryParse(_zoom.TrimEnd('%'), out var pct) ? pct / 100.0 : 1.0;
         var b = _stage.Bounds;
         if (b.Width < 100 || b.Height < 100) return _scale;
-        return Math.Round(Math.Clamp(Math.Min((b.Width - 80) / _theme.Width, (b.Height - 120) / _theme.Height), 0.2, 4.0), 2);
+        var (fw, fh) = FrameOverhead();   // the bezel (and a monitor's stand) around the design
+        return Math.Round(Math.Clamp(Math.Min((b.Width - 64 - fw) / _theme.Width, (b.Height - 48 - fh) / _theme.Height), 0.2, 4.0), 2);
     }
 
     private void OnPreviewPressed(object? sender, PointerPressedEventArgs e)
@@ -1495,6 +1076,7 @@ public sealed class MainWindow : Window
                 _canvas = new SKCanvas(_bmp);
                 _wb = new WriteableBitmap(new PixelSize(_theme.Width, _theme.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
                 _preview.Source = _wb;
+                UpdateFrame();   // an LCD module or a monitor around the design, by its size
             }
             var desired = DesiredScale();
             if (resized || Math.Abs(desired - _scale) > 0.004)
@@ -1502,8 +1084,7 @@ public sealed class MainWindow : Window
                 _scale = desired;
                 _preview.Width = _theme.Width * _scale;
                 _preview.Height = _theme.Height * _scale;
-                _previewCaption.Text = $"{_theme.Width} × {_theme.Height} px  ·  {_scale * 100:0}%  ·  click to select  ·  drag to move  ·  arrow keys to nudge";
-                if (_screenCombo.ItemsSource is not null && !_syncingPageBar && resized) RefreshPageBar();   // keeps the "Custom" label right
+                _sizeText.Text = $"{_theme.Width} × {_theme.Height} px, shown at {_scale * 100:0}%";
             }
             _renderer.Render(_canvas!, _theme, _hub, _selected);
             using var fb = _wb!.Lock();
@@ -1519,18 +1100,14 @@ public sealed class MainWindow : Window
 
     private void SlowTick()
     {
-        _sensors.Refresh(_hub.Snapshot);
-        _sensorText.Text = _hub.Status;
-        _sensorDot.Fill = _hub.FromService ? Brush("#34D399") : Brush("#FF9F43");
-
         // video widgets need FFmpeg; offer a one-click install when one is present and it is missing.
         // The search (PATH, winget folders) runs in the background; this tick shows the last answer.
         bool hasVideo = _theme.Widgets.Any(w => w.Kind == WidgetKind.Image && Ffmpeg.IsVideo(w.ImagePath));
         if (hasVideo) _ffmpegFound.Poke();
         bool needFfmpeg = hasVideo && !_ffmpegFound.Value;
-        _ffmpegBtn.IsVisible = needFfmpeg || _installingFfmpeg;
+        _ffmpegNotice.IsVisible = needFfmpeg || _installingFfmpeg;
         _ffmpegBtn.IsEnabled = !_installingFfmpeg;
-        _ffmpegBtn.Content = _installingFfmpeg ? "Installing FFmpeg..." : "Install FFmpeg for video";
+        _ffmpegBtn.Content = _installingFfmpeg ? "Installing..." : "Install FFmpeg";
 
         _trayProbe.Poke();                     // asks the tray in the background; the answer is at most a tick or two old
         var tray = _trayProbe.Value;
@@ -1538,9 +1115,7 @@ public sealed class MainWindow : Window
         if (_pusher is { IsAlive: false } && !_restarting) Observe(RestartDeadPusherAsync(), "Could not restart the display");
         if (_pusher is { } p)
         {
-            _displayDot.Fill = p.LastError is not null ? Brush("#FF6B6B") : p.LastRenderError is not null ? Brush("#FF9F43") : Brush("#34D399");
-            _displayText.Text = p.LastError is not null ? "Display error" : p.LastRenderError is not null ? "Theme error" : $"Display {p.Fps:0.0} fps";
-            if (p.LastError is { } e2) _status.Text = "Display error: " + e2;
+            if (p.LastError is { } e2) _status.Text = "USB display problem: " + e2;
             else if (p.LastRenderError is { } re) _status.Text = "Could not draw the theme: " + re;   // USB is fine; reopening would not help
         }
         else if (_liveToRunner)
@@ -1549,12 +1124,10 @@ public sealed class MainWindow : Window
             if (tray is TrayState.None or TrayState.OtherAccount)
             {
                 _send.IsChecked = false;
-                _status.Text = "The Glance tray app stopped, so live sending ended." + (TrayPresence.Explain(tray) is { } why ? " " + why : "");
+                _status.Text = "The Glance tray app stopped, so showing edits live ended." + (TrayPresence.Explain(tray) is { } why ? " " + why : "");
             }
-            else { _displayDot.Fill = Brush("#34D399"); _displayText.Text = "Display via tray app (live)"; }
         }
-        else if (tray == TrayState.Answering) { _displayDot.Fill = Brush("#4F8CFF"); _displayText.Text = "Tray app shows your theme"; }
-        else { _displayDot.Fill = Brushes.Gray; _displayText.Text = "Display idle"; }
+        UpdateStatus(tray);
     }
 
     private async Task InstallFfmpegAsync()

@@ -4,6 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Glance.App.Services;
+using Glance.App.Ui;
+using Glance.Core.Outputs;
 using Glance.Core.Service;
 using Glance.Core.Threading;
 
@@ -15,55 +17,46 @@ namespace Glance.App.Views;
 /// </summary>
 public sealed class ServiceWindow : Window
 {
-    private readonly TextBlock _state = new() { FontSize = 16, FontWeight = FontWeight.SemiBold };
-    private readonly TextBlock _detail = new() { Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
-    private readonly Border _dot = Dot();
+    private readonly TextBlock _state = Kit.Text("", "subtitle");
+    private readonly TextBlock _detail = Kit.Text("", "secondary");
+    private readonly Avalonia.Controls.Shapes.Ellipse _dot = Kit.Dot(10);
     private readonly Button _serviceButton = new();
-    private readonly TextBlock _trayState = new() { FontWeight = FontWeight.SemiBold };
-    private readonly Border _trayDot = Dot();
+    private readonly TextBlock _trayState = Kit.Text("", "subtitle");
+    private readonly Avalonia.Controls.Shapes.Ellipse _trayDot = Kit.Dot(10);
     private readonly Button _trayButton = new();
-    private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.Parse("#FF9F43")), IsVisible = false };
+    private readonly TextBlock _message = Kit.Text("", "secondary");
     private readonly Button _removeTask = new() { Content = "Remove the old auto-start task", IsVisible = false };
     private ServiceState _service = ServiceState.Unknown;
     private bool _trayRunning, _busy, _refreshing;
 
-    private static Border Dot() => new() { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), VerticalAlignment = VerticalAlignment.Center };
-
     public ServiceWindow()
     {
-        Title = "Background service";
-        Width = 540; Height = 600; CanResize = false;
+        Title = "Background service and tray app";
+        Width = 560; SizeToContent = SizeToContent.Height; CanResize = false;
+        _detail.TextWrapping = _message.TextWrapping = TextWrapping.Wrap;
+        _message.IsVisible = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var info = new TextBlock
-        {
-            Text = "The Glance service runs in the background as part of Windows, also before anyone signs in. It owns the display " +
-                   "and reads all hardware sensors, including CPU and motherboard. It never opens your themes or files.",
-            TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
-        };
-        var trayInfo = new TextBlock
-        {
-            Text = "The tray app draws your saved theme with your own rights and sends it to the service, so the editor does not need " +
-                   "to be open. It starts by itself when you sign in; to stop that, turn it off in Task Manager > Startup apps.",
-            TextWrapping = TextWrapping.Wrap, Opacity = 0.6, FontSize = 12,
-        };
+        var info = Kit.Text("The Glance service runs in the background as part of Windows, also before anyone signs in. It owns the display " +
+                   "and reads all hardware sensors, including CPU and motherboard. It never opens your themes or files.", "hint");
+        var trayInfo = Kit.Text("The tray app draws your saved theme with your own rights and sends it to the service, so the editor does not need " +
+                   "to be open. It starts by itself when you sign in; to stop that, turn it off in Task Manager > Startup apps.", "hint");
 
         _serviceButton.Click += async (_, _) => await ToggleService();
         _trayButton.Click += async (_, _) => await ToggleTray();
         _removeTask.Click += async (_, _) => await RemoveOldTask();
-        var close = new Button { Content = "Close", HorizontalAlignment = HorizontalAlignment.Right };
-        close.Click += (_, _) => Close();
+        var close = Kit.DialogButtons(Kit.Button("Close", Close));
+        _serviceButton.HorizontalAlignment = _trayButton.HorizontalAlignment = _removeTask.HorizontalAlignment = HorizontalAlignment.Left;
+        Control Heading(Control dot, TextBlock text) => new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.S3, Children = { dot, text } };
 
         Content = new StackPanel
         {
-            Spacing = 14, Margin = new Thickness(22),
+            Spacing = Tokens.S4, Margin = new Thickness(Tokens.S5),
             Children =
             {
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _dot, _state } },
-                _detail, info, _serviceButton,
-                new Border { Height = 1, Background = new SolidColorBrush(Color.Parse("#232A37")) },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _trayDot, _trayState } },
-                trayInfo, _trayButton, _message, _removeTask, close,
+                Kit.Surface(new StackPanel { Spacing = Tokens.S3, Children = { Heading(_dot, _state), _detail, info, _serviceButton } }),
+                Kit.Surface(new StackPanel { Spacing = Tokens.S3, Children = { Heading(_trayDot, _trayState), trayInfo, _trayButton } }),
+                _message, _removeTask, close,
             },
         };
 
@@ -96,7 +89,7 @@ public sealed class ServiceWindow : Window
     {
         var trayRunning = trayKnown == true;
         _service = service; _trayRunning = trayRunning;
-        _dot.Background = new SolidColorBrush(Color.Parse(service == ServiceState.Running ? "#34D399" : service == ServiceState.NotInstalled ? "#6B7280" : "#FF9F43"));
+        Kit.SetTone(_dot, service == ServiceState.Running ? OutputTone.On : service == ServiceState.NotInstalled ? OutputTone.Off : OutputTone.Waiting);
         _state.Text = service switch
         {
             ServiceState.Running => "Glance service is running",
@@ -104,7 +97,7 @@ public sealed class ServiceWindow : Window
             ServiceState.Stopping => "Glance service is stopping...",
             ServiceState.Stopped => "Glance service is stopped",
             ServiceState.NotInstalled => "Glance service is not installed",
-            _ => "Glance service: checking...",
+            _ => "Glance service: checking",
         };
         _detail.Text = service switch
         {
@@ -118,8 +111,8 @@ public sealed class ServiceWindow : Window
         _serviceButton.IsVisible = service is not (ServiceState.NotInstalled or ServiceState.Unknown);
         _serviceButton.IsEnabled = !_busy && service is ServiceState.Running or ServiceState.Stopped;
 
-        _trayDot.Background = new SolidColorBrush(Color.Parse(trayRunning ? "#34D399" : "#6B7280"));
-        _trayState.Text = trayKnown is null ? "Tray app: checking..." : trayRunning ? "Tray app is running" : "Tray app is not running";
+        Kit.SetTone(_trayDot, trayRunning ? OutputTone.On : OutputTone.Off);
+        _trayState.Text = trayKnown is null ? "Tray app: checking" : trayRunning ? "Tray app is running" : "Tray app is not running";
         _trayButton.Content = trayRunning ? "Stop the tray app" : "Start the tray app";
         _trayButton.IsEnabled = !_busy && trayKnown is not null && (trayRunning || trayExeFound);   // looked up in Refresh, off the UI thread
         _removeTask.IsEnabled = !_busy;
