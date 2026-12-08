@@ -21,6 +21,8 @@ public sealed class AppSettings
     public static string Folder { get; } = ResolveFolder();
     public static string ThemesFolder => Path.Combine(Folder, "Themes");
     private static string FilePath => Path.Combine(Folder, "settings.json");
+    /// <summary>%AppData%\Glance\settings.json (the tray app compares it with the files its watcher reports).</summary>
+    public static string SettingsFile => FilePath;
 
     private static string ResolveFolder()
     {

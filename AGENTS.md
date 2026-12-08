@@ -36,7 +36,7 @@ Read this first, then `README.md` (user-facing) and `docs/PROTOCOL.md` (the disp
 Key files: `Core/Themes/{Theme,ThemePage,Widget,ThemeRenderer,ThemePackage}.cs`, `Core/Display/DisplayPusher.cs`,
 `Core/Usb/Ax206Display.cs`, `Core/Presets/{WidgetPresets,ThemeTemplates}.cs`, `Core/Import/AidaImporter.cs`,
 `Core/Setup/SetupChecks.cs`, `App/MainWindow.cs` (large, the editor's brain), `App/Views/PropertiesPanel.cs`,
-`Runner/RunnerContext.cs`, `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
+`Runner/RunnerContext.cs`, `Runner/Outputs/{OutputHost,WidgetForm,NativeWin}.cs` (desktop widget), `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
 `Service/NativeService.cs`.
 
 ## Build, run, package (PowerShell on Windows)
@@ -154,6 +154,17 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   offers "I don't have a Glance USB display". The tray applies `TrayUsbRules` (Core, tested: step, owed blank, opened display, service row),
   which use `OutputPlan.RunUsb`, and never opens USB when it is off; its menu has **Use USB display**. Paused releases only the USB display.
   The editor's setup check reads `LcdEnabled` from disk (`AppSettings.ReadLcdEnabled`) and saves settings off the UI thread.
+- **Desktop widget** (CR2): the tray app (PerMonitorV2) hosts it in `OutputHost` (0..1 `WidgetForm`, own `FramePump`, same theme as the LCD),
+  driven by `WidgetController` (Core, tested): size = theme pixels x `Scale` in physical pixels; only on/off creates or closes the window;
+  a drag saves a monitor-relative place (500 ms later, `_settingsWork`) that stays "pending" so an older plan cannot pull it back.
+  Layers: `Desktop` = documented `SetWindowPos(HWND_BOTTOM)` + `WS_EX_NOACTIVATE`, raises vetoed in `WM_WINDOWPOSCHANGING`, re-asserted every 2 s
+  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Click-through =
+  `WS_EX_LAYERED|TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
+  UI thread (start, 2 s tick, reloads, settings writes, power events, display changes) and never waits for `_gate`. The tray's folder watcher
+  goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
+  its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before
+  it disposes the sensors. The editor's status bar button "Desktop widget" (`OutputsWindow`) writes `Outputs.Widget` and sends nothing (the watcher
+  applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`.
 
 ## The display (read `docs/PROTOCOL.md`)
 
@@ -195,7 +206,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **On-screen outputs** (`Glance.Core.Outputs`, pure and tested): `MonitorMath` (placement <-> screen rects, gone monitor -> primary, clamped
   to the work area), `FitPolicy` (uniform scale + centring), `OutputPlan` (which outputs run), and `FramePump` + `IFrameSink`: a hardware-free
   render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`; UI hosts use the non-blocking `RequestStop`). The USB
-  `DisplayPusher` stays separate. The desktop widget (CR2) and screen display (CR3) will host pumps in the tray app.
+  `DisplayPusher` stays separate. `OutputPlanDiff` (what to create/close/change between plans), `WidgetController` (the widget's rules) and
+  `SettingsReload` (how much a reload does), `TraySettingsSync` and `WidgetZOrder` are Core too. The desktop widget (CR2) hosts a pump in the tray app; the screen display (CR3) will too.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
 - **`AidaImporter`** reads `.axlcd` (text, one item per line, BGR colour ints) and maps AIDA item codes to sensors. Pages become pages.
@@ -276,4 +288,4 @@ dotnet test src/Glance.Tests -c Release      # ~1100 tests, about 20 seconds, no
   test plan in `docs/design/runner-service.md`. Before anyone signs in the display stays dark (decision for the user: an admin-chosen
   boot theme would need rendering in SYSTEM again).
 - **In progress:** on-screen outputs for people without the hardware (`docs/design/feature-on-screen-outputs.md`). CR1 (settings, Core types,
-  `FramePump`, no-LCD mode) is done; CR2 (desktop widget in the tray) and CR3 (screen display, `VirtualDisplayWindow` on `FramePump`) are next.
+  `FramePump`, no-LCD mode) and CR2 (desktop widget in the tray) are done; CR3 (screen display, `VirtualDisplayWindow` on `FramePump`) is next.

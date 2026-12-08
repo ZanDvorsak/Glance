@@ -302,6 +302,36 @@ public class FramePumpTests
     }
 
     [Fact]
+    public void StopAll_waits_for_the_pumps_to_end_before_it_returns_so_the_sensors_can_be_disposed_after_it()
+    {
+        // Review L4: the tray disposed the sensors while a widget pump could still be drawing with them.
+        var a = Make(() => Plain(), () => (32, 32), setup: r => r.DelayMs = 150);
+        var b = Make(() => Plain(), () => (32, 32), setup: r => r.DelayMs = 150);
+        a.Pump.Start(); b.Pump.Start();
+        Assert.True(Eventually(() => a.Renderers.Count == 1 && a.Renderers[0].Renders > 0 && b.Renderers.Count == 1 && b.Renderers[0].Renders > 0));
+
+        Assert.True(FramePump.StopAll(new[] { a.Pump, b.Pump }, TimeSpan.FromSeconds(2)));
+
+        Assert.False(a.Pump.IsAlive);   // checked at once: no Eventually
+        Assert.False(b.Pump.IsAlive);
+        Assert.Equal(1, a.Renderers[0].Disposes);
+        Assert.Equal(1, b.Renderers[0].Disposes);
+    }
+
+    [Fact]
+    public void StopAll_keeps_to_one_budget_for_all_pumps_and_says_when_one_is_still_drawing()
+    {
+        var pumps = Enumerable.Range(0, 3).Select(_ => Make(() => Plain(), () => (32, 32), setup: r => r.DelayMs = 1500)).ToList();
+        foreach (var p in pumps) p.Pump.Start();
+        Assert.True(Eventually(() => pumps.All(p => p.Renderers.Count == 1 && p.Renderers[0].Renders > 0)));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(FramePump.StopAll(pumps.Select(p => p.Pump), TimeSpan.FromMilliseconds(100)));
+        Assert.True(sw.ElapsedMilliseconds < 600, $"StopAll took {sw.ElapsedMilliseconds} ms");   // one budget, not 100 ms per pump
+        Assert.True(pumps.All(p => Eventually(() => !p.Pump.IsAlive)));
+    }
+
+    [Fact]
     public void A_pump_that_never_started_stops_at_once_and_creates_no_renderer()
     {
         var (pump, _, renderers) = Make(() => Plain(), () => (32, 32));
