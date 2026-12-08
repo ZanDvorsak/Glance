@@ -27,6 +27,7 @@ internal sealed class OutputHost : IDisposable
     private readonly WidgetController _widget;
     private readonly System.Windows.Forms.Timer _saveDelay = new() { Interval = SaveDelayMs };
     private readonly System.Windows.Forms.Timer _moveTimeout = new() { Interval = MoveTimeoutMs };
+    private readonly List<FramePump> _pumps = new();   // every widget's pump not known to have ended (review L4)
     private WidgetPlacement? _toSave;
     private OutputPlan? _last;
     private ScreenPlan? _screen;      // CR3: the screen display is hosted here too (its own window and pump); only noted for now
@@ -91,6 +92,8 @@ internal sealed class OutputHost : IDisposable
     private IWidgetView CreateWidget()
     {
         var form = new WidgetForm(_theme, _sensors, _log);
+        _pumps.RemoveAll(p => !p.IsAlive);
+        _pumps.Add(form.Pump);
         form.MoveEnded += OnMoveEnded;
         form.DpiChangedKeepingSize += () => { if (!_disposed) _widget.Reclamp(Monitors()); };
         return form;
@@ -120,7 +123,16 @@ internal sealed class OutputHost : IDisposable
         catch (InvalidOperationException) { /* the tray is closing */ }
     }
 
-    /// <summary>The monitors as Windows lays them out now, in physical pixels (the tray app is per-monitor DPI aware).</summary>
+    /// <summary>
+    /// The widgets' render loops, including closed widgets' loops that may still finish a frame. The tray's exit stops them with
+    /// a bounded wait on its worker (<see cref="FramePump.StopAll"/>) before it disposes the sensors they read (review L4).
+    /// </summary>
+    public IReadOnlyList<FramePump> Pumps => _pumps.ToArray();
+
+    /// <summary>
+    /// The monitors as Windows lays them out now, in physical pixels (the tray app is per-monitor DPI aware). The DPI is not
+    /// read (0, review N3): the widget's size is theme pixels x Scale in physical pixels and does not depend on it.
+    /// </summary>
     private static List<MonitorInfo> Monitors()
     {
         var list = new List<MonitorInfo>();
@@ -128,8 +140,7 @@ internal sealed class OutputHost : IDisposable
         {
             var b = s.Bounds;
             var w = s.WorkingArea;
-            list.Add(new MonitorInfo(s.DeviceName, new PixelRect(b.X, b.Y, b.Width, b.Height), new PixelRect(w.X, w.Y, w.Width, w.Height),
-                NativeWin.DpiAt(b.X + b.Width / 2, b.Y + b.Height / 2), s.Primary));
+            list.Add(new MonitorInfo(s.DeviceName, new PixelRect(b.X, b.Y, b.Width, b.Height), new PixelRect(w.X, w.Y, w.Width, w.Height), 0, s.Primary));
         }
         return list;
     }

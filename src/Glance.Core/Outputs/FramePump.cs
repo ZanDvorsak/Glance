@@ -201,6 +201,26 @@ public sealed class FramePump : IDisposable
     /// </summary>
     public void RequestStop() => Stop(TimeSpan.Zero);
 
+    /// <summary>
+    /// Stops every pump and waits for them within one <paramref name="budget"/> for all (review L4: the tray's exit, before it
+    /// disposes the sensors the pumps read). All are asked first, so they end in parallel. True when every loop ended.
+    /// Blocks: never on a UI thread whose sink a pump may be waiting for.
+    /// </summary>
+    [Threading.WorkerThread]
+    public static bool StopAll(IEnumerable<FramePump> pumps, TimeSpan budget)
+    {
+        var list = pumps.ToList();
+        foreach (var p in list) p.RequestStop();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var all = true;
+        foreach (var p in list)
+        {
+            var left = budget - clock.Elapsed;
+            all &= p.Stop(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        }
+        return all;
+    }
+
     private int _wakeDisposed;
     /// <summary>Tests: the wake-up event has been released.</summary>
     internal bool WakeHandleDisposed => Volatile.Read(ref _wakeDisposed) != 0;

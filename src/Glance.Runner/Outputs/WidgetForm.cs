@@ -36,6 +36,9 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
     private WidgetLayer _layer = WidgetLayer.Normal;
     private bool _clickThrough, _moveHint, _pumpStarted;
 
+    /// <summary>This window's render loop, for a bounded stop when the tray app exits (review L4).</summary>
+    internal FramePump Pump => _pump;
+
     /// <summary>The user finished dragging the window; its bounds in physical pixels.</summary>
     public event Action<PixelRect>? MoveEnded;
 
@@ -47,7 +50,6 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         _log = log;
         Text = "Glance widget";
         FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         ControlBox = false; MaximizeBox = false; MinimizeBox = false;
         AutoScaleMode = AutoScaleMode.None;   // sizes are physical pixels, set by WidgetController
@@ -71,7 +73,8 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= NativeWin.WS_EX_TOOLWINDOW;   // not in Alt+Tab
+            cp.ExStyle |= NativeWin.WS_EX_TOOLWINDOW;   // not in the taskbar or Alt+Tab
+            cp.ExStyle &= ~NativeWin.WS_EX_APPWINDOW;   // (review N2: not ShowInTaskbar = false, which gives the window a hidden owner)
             if (_layer == WidgetLayer.Desktop) cp.ExStyle |= NativeWin.WS_EX_NOACTIVATE;
             if (_layer == WidgetLayer.TopMost) cp.ExStyle |= NativeWin.WS_EX_TOPMOST;
             if (_clickThrough) cp.ExStyle |= NativeWin.WS_EX_LAYERED | NativeWin.WS_EX_TRANSPARENT;
@@ -89,11 +92,19 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
 
     public void SetLayer(WidgetLayer layer)
     {
-        _layer = layer;
+        var from = _layer;
+        _layer = layer;   // set first: WM_WINDOWPOSCHANGING stops vetoing raises once the layer is not Desktop
         if (!IsHandleCreated) return;   // CreateParams has it
         NativeWin.ChangeExStyle(Handle, layer == WidgetLayer.Desktop ? NativeWin.WS_EX_NOACTIVATE : 0, layer == WidgetLayer.Desktop ? 0 : NativeWin.WS_EX_NOACTIVATE);
-        // not Form.TopMost: its SetWindowPos has no SWP_NOACTIVATE and would take the focus. HWND_BOTTOM also ends "topmost".
-        var after = layer switch { WidgetLayer.TopMost => NativeWin.HWND_TOPMOST, WidgetLayer.Desktop => NativeWin.HWND_BOTTOM, _ => NativeWin.HWND_NOTOPMOST };
+        // not Form.TopMost: its SetWindowPos has no SWP_NOACTIVATE and would take the focus. The step is WidgetZOrder's (Core,
+        // tested, review L1): from the bottom, Normal needs HWND_TOP; HWND_NOTOPMOST would leave the window at the bottom.
+        var after = WidgetZOrder.For(from, layer) switch
+        {
+            ZOrderStep.TopMost => NativeWin.HWND_TOPMOST,
+            ZOrderStep.Bottom => NativeWin.HWND_BOTTOM,
+            ZOrderStep.Top => NativeWin.HWND_TOP,
+            _ => NativeWin.HWND_NOTOPMOST,
+        };
         NativeWin.SetWindowPos(Handle, after, 0, 0, 0, 0, NativeWin.SWP_NOMOVE | NativeWin.SWP_NOSIZE | NativeWin.SWP_NOACTIVATE | NativeWin.SWP_NOOWNERZORDER);
     }
 
@@ -102,11 +113,8 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         _clickThrough = on;
         if (!IsHandleCreated) return;
         const int bits = NativeWin.WS_EX_LAYERED | NativeWin.WS_EX_TRANSPARENT;
-        if (on)
-        {
-            NativeWin.ChangeExStyle(Handle, bits, 0);
-            NativeWin.SetLayeredWindowAttributes(Handle, 0, 255, NativeWin.LWA_ALPHA);
-        }
+        if (on)   // the alpha before the frame redraw (review N1): a layered window without it draws nothing for a moment
+            NativeWin.ChangeExStyle(Handle, bits, 0, () => NativeWin.SetLayeredWindowAttributes(Handle, 0, 255, NativeWin.LWA_ALPHA));
         else NativeWin.ChangeExStyle(Handle, 0, bits);
         Invalidate();
     }
@@ -182,7 +190,10 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
                 return;
             case NativeWin.WM_ACTIVATE when _layer == WidgetLayer.Desktop:
                 base.WndProc(ref m);
-                BeginInvoke(KeepLayer);   // activated anyway (for example by a click while a menu was open): back to the bottom
+                // activated anyway (for example by a click while a menu was open): back to the bottom. Not on deactivation
+                // (review N4): WA_INACTIVE comes while another window is being raised, and the bottom is kept by the veto anyway
+                var state = (int)((long)m.WParam & 0xFFFF);
+                if (state is NativeWin.WA_ACTIVE or NativeWin.WA_CLICKACTIVE) BeginInvoke(KeepLayer);
                 return;
         }
         base.WndProc(ref m);

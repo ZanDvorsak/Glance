@@ -7,7 +7,7 @@ namespace Glance.Core.Outputs;
 /// <param name="Id">The device name, for example <c>\\.\DISPLAY2</c>.</param>
 /// <param name="Bounds">The whole monitor.</param>
 /// <param name="WorkArea">The monitor without the taskbar and docked bars.</param>
-/// <param name="Dpi">Its DPI (96 = 100 %).</param>
+/// <param name="Dpi">Its DPI (96 = 100 %); 0 when the host did not read it (the desktop widget sizes in physical pixels and does not need it).</param>
 public sealed record MonitorInfo(string Id, PixelRect Bounds, PixelRect WorkArea, int Dpi, bool IsPrimary);
 
 /// <summary>Pure placement rules for on-screen outputs: monitor-relative settings to screen rectangles and back.</summary>

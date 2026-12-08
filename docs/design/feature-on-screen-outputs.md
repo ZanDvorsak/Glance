@@ -88,24 +88,31 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
     `OutputsOnly` (no theme read, the USB display keeps running); equal to memory -> `Nothing` (the tray's own writes); theme files, another
     setting, an unreadable/damaged file or an explicit reload (menu, `RELOAD`, locked file) -> `Full` (the old behaviour).
     Side effect: the tray's own "Use USB display" save no longer restarts the display through the watcher.
+  - TraySettingsSync (review L3): the files the watcher reported, whether a reload was asked for (Ask), the read + decision (Next), and
+    Save (the file with AppSettings.Update, then the same change in memory). RunnerContext only wires it. Tested against a temp folder.
+  - WidgetZOrder.For(from, to) (review L1): the SetWindowPos step for a layer change. Normal from Desktop is HWND_TOP (HWND_NOTOPMOST
+    does not move a window that is not topmost); Normal from TopMost is HWND_NOTOPMOST.
+  - FramePump.StopAll(pumps, budget) (review L4): asks all, then waits within one budget for all.
 - **Runner** (`Runner/Outputs/`): `NativeWin` (System32 P/Invoke), `WidgetForm`, `OutputHost`.
-  - `WidgetForm`: borderless, `ShowInTaskbar=false`, `WS_EX_TOOLWINDOW`, shown without activation, opaque, double-buffered.
+  - `WidgetForm`: borderless, `WS_EX_TOOLWINDOW` without `WS_EX_APPWINDOW` (not `ShowInTaskbar=false`, which adds a hidden owner window; review N2), shown without activation, opaque, double-buffered.
     `IFrameSink`: copies the frame under a lock, one `BeginInvoke(Invalidate)` at a time (latest frame wins), never `Invoke`.
   - Drag: `WM_NCHITTEST` -> `HTCAPTION`; `WM_EXITSIZEMOVE` -> place saved 500 ms later. Caption double-click and Alt+F4 are ignored.
   - DPI: `WM_GETDPISCALEDSIZE` answered "same size", `WM_DPICHANGED`'s suggested rectangle ignored, then re-clamped.
   - Layers: `Desktop` = `SetWindowPos(HWND_BOTTOM, NOMOVE|NOSIZE|NOACTIVATE)` + `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` + every raise turned into
-    `HWND_BOTTOM` in `WM_WINDOWPOSCHANGING`, re-asserted on activation and every 2 s tick. No WorkerW parenting. `TopMost` uses
-    `HWND_TOPMOST` with `SWP_NOACTIVATE` (not `Form.TopMost`, which takes the focus). Click-through = `WS_EX_LAYERED|WS_EX_TRANSPARENT`, alpha 255.
+    `HWND_BOTTOM` in `WM_WINDOWPOSCHANGING`, re-asserted on activation (`WA_ACTIVE`/`WA_CLICKACTIVE` only, review N4) and every 2 s tick. No WorkerW parenting. `TopMost` uses
+    `HWND_TOPMOST` with `SWP_NOACTIVATE` (not `Form.TopMost`, which takes the focus); the step for each change is `WidgetZOrder`. Click-through = `WS_EX_LAYERED|WS_EX_TRANSPARENT`, alpha 255 set before the frame redraw (review N1).
   - `OutputHost`: one `FramePump` per widget (own renderer), theme `() => Current` (editor's leased live theme, else saved), tray `SensorHub`.
-    Monitors from `Screen.AllScreens` (+ `GetDpiForMonitor`). `SystemEvents.DisplaySettingsChanged` -> re-apply. Screen display: CR3 seam (logged only).
+    Monitors from `Screen.AllScreens` (DPI not read: sizes are physical pixels; review N3). `SystemEvents.DisplaySettingsChanged` -> re-apply. Screen display: CR3 seam (logged only).
   - `RunnerContext.ApplyOutputs` (UI thread, never waits for `_gate`): plan from the settings reference + `RuntimeFacts.From(_power, _paused)`.
     Called at start, every 2 s, after reloads and settings writes, on power events (sleep -> pump `Visible=false`, window kept; wake -> drawn at once).
-    Quit/session end: `OutputHost.Dispose` (pump `RequestStop`, pending place flushed, bounded 1 s wait for that save).
+    Quit/session end: `OutputHost.Dispose` (pump `RequestStop`, pending place flushed, bounded 1 s wait for that save); the exit job on `_work`
+    first stops the widgets' pumps (`FramePump.StopAll`, 500 ms for all), before the sensors are disposed (review L4).
   - Settings writes (menu, drag) run on `_settingsWork`, a `SerialWork` of their own (never behind a stuck USB transfer on `_work`):
-    `AppSettings.Update`, then the same change in memory, then `ApplyOutputs`.
+    `TraySettingsSync.Save` (file, then memory), then `ApplyOutputs`. While such a save is pending, the 2 s tick does not resync the
+    submenu's ticks (review N4).
   - Tray menu **Desktop widget**: Show widget, Layer (On desktop / Normal window / Always on top), Click-through, Move widget, Reset position.
 - **Editor:** status bar button **Desktop widget** -> `OutputsWindow` (show, layer, click-through). Saves with `AppSettings.Update` on its own
-  `SerialWork`, then posts `RELOAD` (explicit = full reload: the USB display restarts once; the watcher alone would apply it as `OutputsOnly`).
+  `SerialWork` and sends nothing: the tray's watcher applies it as `OutputsOnly` within about a second, without a USB restart (review L2).
 
 ## CR2 tests and checks
 
@@ -113,6 +120,8 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - Mutation checks, each caught: placement change recreates (3 fail), no pending place (1), reload always full (4), pump stopped with
   `Dispose` in `WidgetForm` (scan rule), drag not clamped (1).
 - Full suite: 1134 passed, 3 runs. Release build 0 errors.
+- After the review (`docs/reviews/review-desktop-widget.md`): `WidgetZOrderTests` (8), `TraySettingsSyncTests` (7), `StopAll` (2), scan tests
+  `Invoke(` in `Runner/Outputs` (2) and no `RELOAD` from `OutputsWindow` (1). Full suite 1154 passed, 3 runs.
 - **By eye** (a scratch harness drove the built `OutputHost`/`WidgetForm`; the installed tray was running, so the built tray app was not started):
   widget drawn crisp at 1x and 1.5x (`PrintWindow`); Desktop layer directly above the desktop window, `TOOLWINDOW` + `NOACTIVATE`, never foreground;
   TopMost + click-through styles set; theme 320x240 resized the window; `WM_EXITSIZEMOVE` saved a monitor-relative place and the older plan did not
@@ -128,4 +137,5 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - Win+D ("show desktop") hides the Desktop-layer widget like other windows until a window is restored (accepted).
 - Opaque only (per-pixel alpha is a follow-up). No UI for `Scale` (settings.json only).
 - A live theme's new size is picked up at the next 2 s tick; the pump still renders 10 times a second when nothing changed (L4, CR3).
-- The editor's `RELOAD` restarts the USB display once per widget option change.
+- The place is keyed on the monitor's device name (`\\.\DISPLAYn`). Windows can renumber monitors after a driver update or a re-plug; the
+  widget then lands on another monitor (or the primary, if the name is gone) at the same offset, until it is dragged again.

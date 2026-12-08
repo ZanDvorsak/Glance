@@ -177,6 +177,44 @@ public class UiThreadBlockingScanTests
         Assert.Equal(new[] { 3, 4, 5 }, UiThreadScanner.Scan("S.cs", src, rule).Select(h => h.Line).ToArray());
     }
 
+    // ---- desktop widget review (docs/reviews/review-desktop-widget.md) ----
+
+    /// <summary><c>Control.Invoke(</c> in any form; <c>BeginInvoke(</c> and a delegate's <c>?.Invoke(</c> are fine.</summary>
+    internal static readonly Regex SyncInvoke = new(@"(?<!\?\.)\bInvoke\s*\(", RegexOptions.Compiled);
+
+    [Fact]
+    public void L3_the_on_screen_output_hosts_never_wait_for_the_UI_thread_with_Invoke()
+    {
+        // A pump's sink runs on the pump's thread; Invoke there waits for the UI thread, which may be waiting for the pump (Stop).
+        var hits = SourceFiles("Glance.Runner")
+            .Where(f => Relative(f).Replace('\\', '/').StartsWith("Glance.Runner/Outputs/", StringComparison.Ordinal))
+            .SelectMany(f => UiThreadScanner.Sanitize(File.ReadAllText(f)).Split('\n')
+                .Select((line, i) => (File: Relative(f), Line: i + 1, Text: line))
+                .Where(l => SyncInvoke.IsMatch(l.Text)))
+            .Select(h => $"{h.File}:{h.Line}: {h.Text.Trim()}")
+            .ToList();
+        Assert.True(hits.Count == 0, "Invoke( in Runner/Outputs (use BeginInvoke):\n" + string.Join("\n", hits));
+    }
+
+    [Fact]
+    public void L3_the_Invoke_rule_sees_Control_Invoke_and_lets_BeginInvoke_and_delegate_calls_pass()
+    {
+        string[] bad = { "Invoke(_invalidate);", "this.Invoke(() => X());", "_ui.Invoke (x);" };
+        string[] fine = { "BeginInvoke(_invalidate);", "MoveEnded?.Invoke(r);", "_ui.BeginInvoke(() => X());" };
+        Assert.All(bad, s => Assert.Matches(SyncInvoke, s));
+        Assert.All(fine, s => Assert.DoesNotMatch(SyncInvoke, s));
+    }
+
+    [Fact]
+    public void L2_the_editors_widget_options_do_not_send_RELOAD_which_restarts_the_USB_display()
+    {
+        // The tray's folder watcher applies an Outputs-only change within about a second, without reading the theme again or
+        // restarting the USB display; a RELOAD forces a full reload for every click.
+        var file = Path.Combine(SourceRoot(), "Glance.App", "Views", "OutputsWindow.cs");
+        var code = UiThreadScanner.Sanitize(File.ReadAllText(file));
+        Assert.DoesNotMatch(new Regex(@"ControlCommand\s*\.\s*Reload\b"), code);
+    }
+
     // What the scanner still cannot see (it reads text, it does not compile): a blocking call reached through a delegate or a
     // method group handed to another class, a call in another class that has no rule, a ContinueWith told to run on the UI
     // context (TaskScheduler.FromCurrentSynchronizationContext is treated as UI code, other schedulers are not), and

@@ -59,9 +59,9 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     // settings.json writes for the on-screen outputs, in order; separate from _work so a stuck USB transfer never delays them
     private readonly SerialWork _settingsWork = new();
     private Task? _lastSettingsWrite;
-    // files the folder watcher reported since the last reload (watcher threads add, the reload takes them); see SettingsReload
-    private readonly HashSet<string> _changedFiles = new(StringComparer.OrdinalIgnoreCase);
-    private int _explicitReload;   // 1: the next reload was asked for (menu, RELOAD, locked file), not just seen by the watcher
+    // what the folder watcher reported and whether a reload was asked for; reads, decides (SettingsReload) and saves (Core, tested; review L3)
+    private readonly TraySettingsSync _sync = new(AppSettings.SettingsFile, Log);
+    private int _widgetSavesPending;   // widget options still being saved: the menu keeps the user's tick until they land (review N4)
 
     private AppSettings _settings;
     private long _rereadSettingsAtTicks;  // settings.json was locked when last read: read it again then, UTC ticks, 0 = no (review L1)
@@ -174,7 +174,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private void Reload(bool fromWatcher = false)
     {
         if (_quitting) return;
-        if (!fromWatcher) Interlocked.Exchange(ref _explicitReload, 1);
+        if (!fromWatcher) _sync.Ask();
         Observe(_reload.Request());
     }
 
@@ -182,12 +182,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private void ReloadNow()
     {
         if (_quitting) return;
-        bool asked = Interlocked.Exchange(ref _explicitReload, 0) != 0;
-        string[] changed;
-        lock (_changedFiles) { changed = _changedFiles.ToArray(); _changedFiles.Clear(); }
         // read the files before taking the lock: a busy file can take up to a second, and a power event must not wait behind it (review L3)
-        var read = AppSettings.Read(Log);
-        var kind = SettingsReload.Decide(asked, changed, AppSettings.SettingsFile, Volatile.Read(ref _settings), read);
+        var (kind, read) = _sync.Next(Volatile.Read(ref _settings));
         if (kind != ReloadKind.Full)
         {
             NoteSettingsRead(read);
@@ -239,7 +235,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             var w = new FileSystemWatcher(dir, "*.json") { IncludeSubdirectories = includeSub, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size, EnableRaisingEvents = true };
             FileSystemEventHandler h = (_, e) =>
             {
-                lock (_changedFiles) _changedFiles.Add(e.FullPath);   // a watcher thread; the reload decides what the files mean
+                _sync.FileChanged(e.FullPath);   // a watcher thread; the reload decides what the files mean
                 _ui.BeginInvoke(() => { _reloadDebounce.Stop(); _reloadDebounce.Start(); });
             };
             w.Changed += h; w.Created += h; w.Renamed += (s, e) => h(s, e);   // e.FullPath is the new name (an atomic save renames into place)
@@ -558,7 +554,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         if (_quitting) return;
         var settings = Volatile.Read(ref _settings);
         _outputs.Apply(OutputPlan.Decide(settings, RuntimeFacts.From(_power, _paused)));
-        SyncWidgetMenu(settings.Outputs.Widget);
+        // not while an option the user just picked is being saved (review N4): the settings in memory do not have it yet
+        if (Volatile.Read(ref _widgetSavesPending) == 0) SyncWidgetMenu(settings.Outputs.Widget);
     }
 
     /// <summary>From any thread.</summary>
@@ -624,20 +621,24 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         ChangeWidget(w => w.Placement = placement, "the widget's place", () => _ui.BeginInvoke(() => _outputs.PlacementNotSaved(placement)));
 
     /// <summary>
-    /// Saves a widget option with <see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/> (keeps the rest of the
-    /// file) on <see cref="_settingsWork"/>, then makes the same change in memory and applies it. The folder watcher's reload that
-    /// follows finds nothing new (<see cref="SettingsReload"/>), so the USB display is not restarted. Returns at once.
+    /// Saves a widget option on <see cref="_settingsWork"/> with <see cref="TraySettingsSync.Save"/> (the file, keeping the rest of
+    /// it, then the same change in memory) and applies it. The folder watcher's reload that follows finds nothing new
+    /// (<see cref="SettingsReload"/>), so the USB display is not restarted. Returns at once.
     /// </summary>
     private void ChangeWidget(Action<WidgetOutputSettings> change, string what, Action? notSaved = null)
     {
+        Interlocked.Increment(ref _widgetSavesPending);
         var write = _settingsWork.Run(() =>
         {
-            if (AppSettings.Update(s => change(s.Outputs.Widget), Log)) change(Volatile.Read(ref _settings).Outputs.Widget);
-            else
+            try
             {
-                Log("Could not save " + what + "; nothing changed");
-                notSaved?.Invoke();
+                if (!_sync.Save(Volatile.Read(ref _settings), s => change(s.Outputs.Widget)))
+                {
+                    Log("Could not save " + what + "; nothing changed");
+                    notSaved?.Invoke();
+                }
             }
+            finally { Interlocked.Decrement(ref _widgetSavesPending); }
             PostApplyOutputs();   // also after a failure: the menu goes back to the settings in use
         });
         _lastSettingsWrite = write;
@@ -705,12 +706,16 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     /// <summary>How long quitting waits for a background open: the open itself (a pipe connect and hello) plus its blank.</summary>
     private static readonly TimeSpan QuitOpenWait = DisplayPusher.QuickStopTimeout + TimeSpan.FromSeconds(2);
 
+    /// <summary>How long quitting waits for the desktop widgets' render loops to finish their frame (all of them together).</summary>
+    private static readonly TimeSpan WidgetPumpStopWait = TimeSpan.FromMilliseconds(500);
+
     private void Quit()
     {
         if (_quitting) return;   // a session end and the EXIT command can both ask
         _quitting = true;
         Log("Tray app exiting");
-        _outputs.Dispose();   // the widget closes (its pump stops without waiting); a place still waiting to be saved is queued now
+        var pumps = _outputs.Pumps;   // stopped with a bounded wait in the exit job below, before the sensors are disposed (review L4)
+        _outputs.Dispose();   // the widget closes (its pump is asked to stop, no wait here); a place still waiting to be saved is queued now
         _control?.Dispose();
         _live.Dispose();
         _supervisor.Stop();
@@ -722,8 +727,11 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         //  1. TrayDisplayOpener.Close: no new opens, and an open still running finishes (it blanks and closes what it opened)
         //     before the sensors it renders with are disposed below (deadlock review L2);
         //  2. the blank of the running display.
+        // First, the widgets' render loops end (review L4): they read the sensors disposed below. A sink only posts to this
+        // thread (BeginInvoke), so a pump never waits for it.
         var exit = _work.Run(() =>
         {
+            if (!FramePump.StopAll(pumps, WidgetPumpStopWait)) Log("A desktop widget was still drawing when the tray app quit");
             if (!_opener.Close(QuitOpenWait)) Log("A display open was still running when the tray app quit");
             lock (_gate)
             {
@@ -731,7 +739,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
                 DisposePusher(blank: true, DisplayPusher.QuickStopTimeout);   // blanks it unless a session end already took and blanked it
             }
         });
-        try { if (!exit.Wait(QuitOpenWait + PowerBlank.SessionEndBudget)) Log("The display did not blank in time; exiting anyway"); }   // ui-thread-ok: exiting; bounded
+        try { if (!exit.Wait(WidgetPumpStopWait + QuitOpenWait + PowerBlank.SessionEndBudget)) Log("The display did not blank in time; exiting anyway"); }   // ui-thread-ok: exiting; bounded
         catch (Exception ex) { Log("Could not blank the display on exit: " + ex.GetBaseException().Message); }
         try { if (_lastSettingsWrite is { IsCompleted: false } w && !w.Wait(TimeSpan.FromSeconds(1))) Log("A settings save was still running when the tray app quit"); }   // ui-thread-ok: exiting; bounded (the widget's last place)
         catch (Exception) { /* logged by Observe */ }

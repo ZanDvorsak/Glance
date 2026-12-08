@@ -158,11 +158,13 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   driven by `WidgetController` (Core, tested): size = theme pixels x `Scale` in physical pixels; only on/off creates or closes the window;
   a drag saves a monitor-relative place (500 ms later, `_settingsWork`) that stays "pending" so an older plan cannot pull it back.
   Layers: `Desktop` = documented `SetWindowPos(HWND_BOTTOM)` + `WS_EX_NOACTIVATE`, raises vetoed in `WM_WINDOWPOSCHANGING`, re-asserted every 2 s
-  (no WorkerW parenting; Win+D hides it); `Normal`; `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Click-through =
+  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Click-through =
   `WS_EX_LAYERED|TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
   UI thread (start, 2 s tick, reloads, settings writes, power events, display changes) and never waits for `_gate`. The tray's folder watcher
-  goes through `SettingsReload.Decide` (content compare): only `Outputs` changed -> no theme read and no USB restart; its own writes -> nothing.
-  The editor's status bar button "Desktop widget" (`OutputsWindow`) writes `Outputs.Widget` and sends `RELOAD`.
+  goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
+  its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before
+  it disposes the sensors. The editor's status bar button "Desktop widget" (`OutputsWindow`) writes `Outputs.Widget` and sends nothing (the watcher
+  applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`.
 
 ## The display (read `docs/PROTOCOL.md`)
 
@@ -205,7 +207,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   to the work area), `FitPolicy` (uniform scale + centring), `OutputPlan` (which outputs run), and `FramePump` + `IFrameSink`: a hardware-free
   render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`; UI hosts use the non-blocking `RequestStop`). The USB
   `DisplayPusher` stays separate. `OutputPlanDiff` (what to create/close/change between plans), `WidgetController` (the widget's rules) and
-  `SettingsReload` (how much a reload does) are Core too. The desktop widget (CR2) hosts a pump in the tray app; the screen display (CR3) will too.
+  `SettingsReload` (how much a reload does), `TraySettingsSync` and `WidgetZOrder` are Core too. The desktop widget (CR2) hosts a pump in the tray app; the screen display (CR3) will too.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
 - **`AidaImporter`** reads `.axlcd` (text, one item per line, BGR colour ints) and maps AIDA item codes to sensors. Pages become pages.

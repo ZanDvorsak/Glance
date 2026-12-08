@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Glance.App.Services;
-using Glance.Core.Control;
 using Glance.Core.Outputs;
 using Glance.Core.Settings;
 using Glance.Core.Threading;
@@ -12,8 +11,10 @@ namespace Glance.App.Views;
 
 /// <summary>
 /// The desktop widget's main options (settings <c>Outputs.Widget</c>). The tray app shows the widget; this window only writes the
-/// settings (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>, off the UI thread, in order) and asks the
-/// tray to reload. The tray icon's menu has the same options plus "Move widget" and "Reset position".
+/// settings (<see cref="AppSettings.Update(Action{AppSettings}, Action{string}?)"/>, off the UI thread, in order). The tray's
+/// folder watcher applies an Outputs-only change within about a second (<see cref="SettingsReload"/>: no theme read, no USB
+/// restart); it sends no <c>RELOAD</c>, which would restart the USB display for every click (review L2). The tray icon's menu has
+/// the same options plus "Move widget" and "Reset position".
 /// </summary>
 public sealed class OutputsWindow : Window
 {
@@ -71,13 +72,13 @@ public sealed class OutputsWindow : Window
         _layer.SelectedIndex = Math.Max(0, Array.IndexOf(Layers, widget.Layer));
         _clickThrough.IsChecked = widget.ClickThrough;
         _tray.Text = tray == TrayState.Answering
-            ? "The tray app shows the widget; changes apply at once."
+            ? "The tray app shows the widget; changes apply within a second."
             : "The tray app shows the widget, and it is not running. Start it in Background service; your choice is saved.";
         foreach (var c in new Control[] { _show, _layer, _clickThrough }) c.IsEnabled = true;
         _loading = false;
     }
 
-    /// <summary>Saves one option (UI values already read) off the UI thread, then asks the tray app to reload.</summary>
+    /// <summary>Saves one option (UI values already read) off the UI thread; the tray app's folder watcher picks it up.</summary>
     private void Save(Action<WidgetOutputSettings> change)
     {
         if (_loading) return;
@@ -89,7 +90,6 @@ public sealed class OutputsWindow : Window
         bool saved = await _saveWork.Run(() => AppSettings.Update(s => change(s.Outputs.Widget)));
         if (!saved) { Say("Could not save the widget setting (settings.json is busy or damaged). Try again."); return; }
         _message.IsVisible = false;
-        RunnerClient.Post(ControlCommand.Reload);   // the tray's folder watcher would notice too; this is at once
     }
 
     private void Say(string text)
