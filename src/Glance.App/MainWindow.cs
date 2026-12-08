@@ -1064,6 +1064,32 @@ public sealed partial class MainWindow : Window
 
     // ---- rendering / display ------------------------------------------------------------------------------------
 
+    private bool? _seeThrough;
+    private static IBrush? _checker;
+
+    /// <summary>A see-through background shows a checkerboard behind the design (the desktop widget shows the desktop there).</summary>
+    private void SetStageBackdrop(bool seeThrough)
+    {
+        if (_seeThrough == seeThrough) return;
+        _seeThrough = seeThrough;
+        _screenArea.Background = seeThrough ? (_checker ??= Checker()) : Brushes.Black;
+    }
+
+    private static unsafe IBrush Checker()
+    {
+        const int n = 16, cell = 8;
+        var wb = new WriteableBitmap(new PixelSize(n, n), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using (var fb = wb.Lock())
+        {
+            for (int y = 0; y < n; y++)
+            {
+                var row = (uint*)((byte*)fb.Address + (long)y * fb.RowBytes);
+                for (int x = 0; x < n; x++) row[x] = ((x / cell + y / cell) % 2 == 0) ? 0xFF3C3C3Cu : 0xFF2A2A2Au;
+            }
+        }
+        return new ImageBrush(wb) { TileMode = TileMode.Tile, Stretch = Stretch.None, DestinationRect = new RelativeRect(0, 0, n, n, RelativeUnit.Absolute) };
+    }
+
     private unsafe void RenderPreview()
     {
         try
@@ -1087,6 +1113,7 @@ public sealed partial class MainWindow : Window
                 _sizeText.Text = $"{_theme.Width} × {_theme.Height} px, shown at {_scale * 100:0}%";
             }
             _renderer.Render(_canvas!, _theme, _hub, _selected);
+            SetStageBackdrop(Backgrounds.IsSeeThrough(Backgrounds.Of(_theme, _theme.ActivePage)));
             using var fb = _wb!.Lock();
             var src = (byte*)_bmp.GetPixels();
             var dst = (byte*)fb.Address;

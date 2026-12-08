@@ -302,3 +302,80 @@ public class NewWidgetColourTests
     [InlineData("not a colour", false)]
     public void Light_backgrounds_are_told_apart(string bg, bool light) => Assert.Equal(light, Glance.Core.Themes.Widget.IsLightBackground(bg));
 }
+
+public class NoBackgroundTests
+{
+    [Theory]
+    [InlineData("#00000000", true)]
+    [InlineData("#00FF8800", true)]
+    [InlineData("#01000000", false)]
+    [InlineData("#FF000000", false)]
+    [InlineData("#000000", false)]   // #RRGGBB is opaque
+    [InlineData("rubbish", false)]
+    public void A_fully_see_through_colour_is_no_background(string colour, bool none) =>
+        Assert.Equal(none, Glance.Core.Themes.Backgrounds.IsNone(colour));
+
+    [Theory]
+    [InlineData("#FF123456", true, "#00123456")]   // the colour is kept for when it is switched back on
+    [InlineData("#00123456", false, "#FF123456")]
+    [InlineData("#80123456", false, "#80123456")]   // already shown: unchanged
+    [InlineData("#123456", true, "#00123456")]
+    [InlineData("rubbish", false, "#FF000000")]
+    [InlineData("rubbish", true, "#00000000")]
+    public void Switching_no_background_keeps_the_colour(string colour, bool none, string expected) =>
+        Assert.Equal(expected, Glance.Core.Themes.Backgrounds.WithNone(colour, none));
+
+    [Fact]
+    public void Theme_NoBackground_follows_the_background_colour_and_tells_the_inspector()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "#FF202020" };
+        var changed = new List<string?>();
+        t.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.False(t.NoBackground);
+        t.NoBackground = true;
+        Assert.Equal("#00202020", t.BackgroundColor);
+        Assert.Contains(nameof(t.NoBackground), changed);
+        changed.Clear();
+        t.BackgroundColor = "#FFFFFFFF";
+        Assert.False(t.NoBackground);
+        Assert.Contains(nameof(t.NoBackground), changed);
+    }
+
+    [Fact]
+    public void NoBackground_is_not_written_to_the_theme_file()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "#00000000" };
+        Assert.DoesNotContain("NoBackground", t.ToSnapshot());
+    }
+
+    [Fact]
+    public void A_theme_with_no_background_renders_see_through_pixels_and_keeps_its_widgets()
+    {
+        var t = new Glance.Core.Themes.Theme { Width = 100, Height = 60, NoBackground = true };
+        t.Widgets.Add(new Glance.Core.Themes.Widget { Kind = Glance.Core.Themes.WidgetKind.Panel, X = 10, Y = 10, Width = 20, Height = 20, Color = "#FFFF0000", CornerRadius = 0 });
+        using var bmp = Fake.Render(t, null);
+        Assert.Equal(0, bmp.GetPixel(80, 50).Alpha);
+        Assert.Equal(255, bmp.GetPixel(20, 20).Alpha);
+    }
+}
+
+public class PageBackgroundTests
+{
+    [Fact]
+    public void A_pages_own_background_wins_over_the_themes()
+    {
+        var t = new Glance.Core.Themes.Theme { BackgroundColor = "#00000000" };
+        Assert.Equal("#00000000", Glance.Core.Themes.Backgrounds.Of(t, t.ActivePage));
+        t.ActivePage.BackgroundColor = "#FF112233";
+        Assert.Equal("#FF112233", Glance.Core.Themes.Backgrounds.Of(t, t.ActivePage));
+    }
+
+    [Theory]
+    [InlineData("#00000000", true)]
+    [InlineData("#80000000", true)]
+    [InlineData("#FF000000", false)]
+    [InlineData("#000000", false)]
+    [InlineData("rubbish", false)]
+    public void See_through_means_any_alpha_below_full(string colour, bool seeThrough) =>
+        Assert.Equal(seeThrough, Glance.Core.Themes.Backgrounds.IsSeeThrough(colour));
+}

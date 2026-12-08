@@ -83,6 +83,61 @@ internal static class NativeWin
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
 
+    // ---- the desktop widget: a layered window with per-pixel alpha ----
+
+    private const uint ULW_ALPHA = 0x2;
+    private const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct SIZE { public int Cx, Cy; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] private struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize; public int biWidth, biHeight; public ushort biPlanes, biBitCount;
+        public uint biCompression, biSizeImage; public int biXPelsPerMeter, biYPelsPerMeter; public uint biClrUsed, biClrImportant;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, IntPtr pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteDC(IntPtr hdc);
+
+    /// <summary>A memory DC holding a top-down 32-bit DIB of <paramref name="w"/> x <paramref name="h"/> (rows of w*4 bytes, BGRA
+    /// premultiplied, as UpdateLayeredWindow wants). Returns the DC, or zero when GDI refused.</summary>
+    public static IntPtr CreateLayeredSurface(int w, int h, out IntPtr bits, out IntPtr dib, out IntPtr old)
+    {
+        bits = dib = old = IntPtr.Zero;
+        var dc = CreateCompatibleDC(IntPtr.Zero);
+        if (dc == IntPtr.Zero) return IntPtr.Zero;
+        var bi = new BITMAPINFOHEADER { biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
+        dib = CreateDIBSection(dc, ref bi, 0, out bits, IntPtr.Zero, 0);
+        if (dib == IntPtr.Zero || bits == IntPtr.Zero) { DeleteDC(dc); dib = bits = IntPtr.Zero; return IntPtr.Zero; }
+        old = SelectObject(dc, dib);
+        return dc;
+    }
+
+    public static void FreeLayeredSurface(IntPtr dc, IntPtr dib, IntPtr old)
+    {
+        if (dc != IntPtr.Zero) { if (old != IntPtr.Zero) SelectObject(dc, old); DeleteDC(dc); }
+        if (dib != IntPtr.Zero) DeleteObject(dib);
+    }
+
+    /// <summary>Shows the surface in <paramref name="dc"/> as the layered window's picture (per-pixel alpha), keeping its place.</summary>
+    public static bool PresentLayered(IntPtr hwnd, IntPtr dc, int w, int h)
+    {
+        var size = new SIZE { Cx = w, Cy = h };
+        var src = new POINT();
+        var blend = new BLENDFUNCTION { BlendOp = AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
+        return UpdateLayeredWindow(hwnd, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref src, 0, ref blend, ULW_ALPHA);
+    }
+
     // ---- the screen display: is it covered by other windows? ----
 
     private const uint GW_HWNDPREV = 3;

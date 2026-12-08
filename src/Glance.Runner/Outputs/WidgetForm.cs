@@ -8,7 +8,7 @@ using Glance.Core.Themes;
 namespace Glance.Runner.Outputs;
 
 /// <summary>
-/// The desktop widget's window: borderless, not in the taskbar or Alt+Tab (<c>WS_EX_TOOLWINDOW</c>), opaque, dragged by its
+/// The desktop widget's window: borderless, not in the taskbar or Alt+Tab (<c>WS_EX_TOOLWINDOW</c>), see-through where the theme is, dragged by its
 /// whole surface (<c>WM_NCHITTEST</c> -> <c>HTCAPTION</c>). It owns one <see cref="FramePump"/> (its own renderer) and shows
 /// its latest frame. Sizes are physical pixels and stay so across monitors with another DPI. <see cref="WidgetController"/>
 /// (Core, tested) decides everything; this class only does what it is told, on the UI thread.
@@ -17,11 +17,13 @@ namespace Glance.Runner.Outputs;
 /// Layers: <see cref="WidgetLayer.Desktop"/> uses the documented <c>SetWindowPos(HWND_BOTTOM)</c> (no WorkerW parenting):
 /// put at the bottom when shown, <c>WS_EX_NOACTIVATE</c>, every z-order change turned into "bottom" in
 /// <c>WM_WINDOWPOSCHANGING</c>, and put back on activation and every supervise tick. Win+D ("show desktop") hides it like
-/// other windows; that is accepted. Click-through is <c>WS_EX_LAYERED | WS_EX_TRANSPARENT</c> (fully opaque).
+/// other windows; that is accepted. The window is always layered with per-pixel alpha
+/// (<c>UpdateLayeredWindow</c>), so a theme with no background shows the desktop; click-through adds <c>WS_EX_TRANSPARENT</c>.
 /// </remarks>
 internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
 {
     private static readonly Color HintColor = Color.FromArgb(0x4F, 0x8C, 0xFF);
+    private static readonly Color MoveTint = Color.FromArgb(0x40, 0x4F, 0x8C, 0xFF);   // while moving: the whole rectangle can be grabbed
 
     private readonly FramePump _pump;
     private readonly Action<string> _log;
@@ -31,6 +33,9 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
     private int _frameW, _frameH;
     private bool _frameDirty, _closed;
     private Bitmap? _bitmap;          // UI thread only
+    private Bitmap? _surface;         // UI thread only: GDI+ view of the layered surface's DIB
+    private IntPtr _surfaceDc, _surfaceDib, _surfaceOld, _surfaceBits;
+    private bool _presentFailed;
     private int _invalidatePosted;
     private long _targetSize;         // the pump's target (W << 32 | H), read on the pump thread
     private WidgetLayer _layer = WidgetLayer.Normal;
@@ -58,7 +63,7 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         _invalidate = () =>
         {
             Volatile.Write(ref _invalidatePosted, 0);
-            if (!IsDisposed) Invalidate();
+            if (!IsDisposed) Redraw();
         };
         _pump = new FramePump(theme, sensors, () => Unpack(Interlocked.Read(ref _targetSize)), this);
     }
@@ -77,7 +82,8 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
             cp.ExStyle &= ~NativeWin.WS_EX_APPWINDOW;   // (review N2: not ShowInTaskbar = false, which gives the window a hidden owner)
             if (_layer == WidgetLayer.Desktop) cp.ExStyle |= NativeWin.WS_EX_NOACTIVATE;
             if (_layer == WidgetLayer.TopMost) cp.ExStyle |= NativeWin.WS_EX_TOPMOST;
-            if (_clickThrough) cp.ExStyle |= NativeWin.WS_EX_LAYERED | NativeWin.WS_EX_TRANSPARENT;
+            cp.ExStyle |= NativeWin.WS_EX_LAYERED;   // per-pixel alpha, drawn by Redraw
+            if (_clickThrough) cp.ExStyle |= NativeWin.WS_EX_TRANSPARENT;
             return cp;
         }
     }
@@ -85,7 +91,7 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (_clickThrough) NativeWin.SetLayeredWindowAttributes(Handle, 0, 255, NativeWin.LWA_ALPHA);   // a layered window draws nothing until told how
+        Redraw();   // a layered window shows nothing until its surface is given
     }
 
     // ---- IWidgetView (UI thread) ----------------------------------------------------------------------------------
@@ -112,11 +118,9 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
     {
         _clickThrough = on;
         if (!IsHandleCreated) return;
-        const int bits = NativeWin.WS_EX_LAYERED | NativeWin.WS_EX_TRANSPARENT;
-        if (on)   // the alpha before the frame redraw (review N1): a layered window without it draws nothing for a moment
-            NativeWin.ChangeExStyle(Handle, bits, 0, () => NativeWin.SetLayeredWindowAttributes(Handle, 0, 255, NativeWin.LWA_ALPHA));
-        else NativeWin.ChangeExStyle(Handle, 0, bits);
-        Invalidate();
+        // the window stays layered (its surface is kept); only the click-through bit changes
+        NativeWin.ChangeExStyle(Handle, on ? NativeWin.WS_EX_TRANSPARENT : 0, on ? 0 : NativeWin.WS_EX_TRANSPARENT);
+        Redraw();
     }
 
     void IWidgetView.SetBounds(PixelRect b)
@@ -125,6 +129,7 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         if (IsHandleCreated)
             NativeWin.SetWindowPos(Handle, IntPtr.Zero, b.X, b.Y, b.Width, b.Height, NativeWin.SWP_NOZORDER | NativeWin.SWP_NOACTIVATE | NativeWin.SWP_NOOWNERZORDER);
         else Bounds = new Rectangle(b.X, b.Y, b.Width, b.Height);
+        Redraw();   // the last frame stretched to the new size until the pump draws at it
         _pump.Wake();   // draw at the new size now, not at the next tick
     }
 
@@ -133,7 +138,7 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
     public void SetMoveHint(bool on)
     {
         _moveHint = on;
-        Invalidate();
+        Redraw();
     }
 
     void IWidgetView.Show()
@@ -225,9 +230,70 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { Volatile.Write(ref _invalidatePosted, 0); }   // closing
     }
 
-    protected override void OnPaintBackground(PaintEventArgs e) { /* opaque: OnPaint covers every pixel */ }
+    // a layered window drawn with UpdateLayeredWindow gets no WM_PAINT drawing of its own: Redraw does it all
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) { }
 
-    protected override void OnPaint(PaintEventArgs e)
+    /// <summary>
+    /// UI thread: puts the latest frame (scaled to the window if a resize is under way) and the move hint into the window's
+    /// per-pixel-alpha surface, so see-through parts of the theme ("No background") show the desktop. Pixels with alpha 0
+    /// also let clicks through; while "Move widget" is on, a faint tint makes the whole rectangle draggable.
+    /// </summary>
+    private void Redraw()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        TakeLatestFrame();
+        if (!EnsureSurface(w, h)) return;
+
+        using (var g = Graphics.FromImage(_surface!))
+        {
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.Clear(_moveHint ? MoveTint : Color.Transparent);
+            if (_bitmap is not null)
+            {
+                g.CompositingMode = _moveHint ? CompositingMode.SourceOver : CompositingMode.SourceCopy;
+                g.InterpolationMode = _bitmap.Width == w && _bitmap.Height == h ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                // pixel rectangles on both sides: no DPI scaling by GDI+ (the next frame comes at the new size after a resize)
+                g.DrawImage(_bitmap, new Rectangle(0, 0, w, h), new Rectangle(0, 0, _bitmap.Width, _bitmap.Height), GraphicsUnit.Pixel);
+            }
+            if (_moveHint)
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.PixelOffsetMode = PixelOffsetMode.Default;
+                using var pen = new Pen(HintColor, 4) { Alignment = PenAlignment.Inset };
+                g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+            }
+        }
+        if (!NativeWin.PresentLayered(Handle, _surfaceDc, w, h) && !_presentFailed)
+        {
+            _presentFailed = true;   // once: it would repeat every frame
+            _log($"Desktop widget: UpdateLayeredWindow failed (error {Marshal.GetLastWin32Error()}).");
+        }
+    }
+
+    /// <summary>The window-sized 32-bit DIB that UpdateLayeredWindow reads, with a GDI+ bitmap over the same memory.</summary>
+    private bool EnsureSurface(int w, int h)
+    {
+        if (_surface is not null && _surface.Width == w && _surface.Height == h) return true;
+        FreeSurface();
+        _surfaceDc = NativeWin.CreateLayeredSurface(w, h, out _surfaceBits, out _surfaceDib, out _surfaceOld);
+        if (_surfaceDc == IntPtr.Zero) return false;
+        _surface = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, _surfaceBits);
+        return true;
+    }
+
+    private void FreeSurface()
+    {
+        _surface?.Dispose();
+        _surface = null;
+        NativeWin.FreeLayeredSurface(_surfaceDc, _surfaceDib, _surfaceOld);
+        _surfaceDc = _surfaceDib = _surfaceOld = _surfaceBits = IntPtr.Zero;
+    }
+
+    private void TakeLatestFrame()
     {
         lock (_frameLock)
         {
@@ -249,24 +315,6 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
                 _frameDirty = false;
             }
         }
-
-        var g = e.Graphics;
-        var client = ClientRectangle;
-        if (_bitmap is null) g.Clear(Color.Black);
-        else
-        {
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.InterpolationMode = _bitmap.Width == client.Width && _bitmap.Height == client.Height ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            // pixel rectangles on both sides: no DPI scaling by GDI+ (the next frame comes at the new size after a resize)
-            g.DrawImage(_bitmap, client, new Rectangle(0, 0, _bitmap.Width, _bitmap.Height), GraphicsUnit.Pixel);
-        }
-        if (_moveHint)
-        {
-            g.CompositingMode = CompositingMode.SourceOver;
-            using var pen = new Pen(HintColor, 4) { Alignment = PenAlignment.Inset };
-            g.DrawRectangle(pen, 0, 0, client.Width - 1, client.Height - 1);
-        }
     }
 
     protected override void Dispose(bool disposing)
@@ -278,6 +326,7 @@ internal sealed class WidgetForm : Form, IWidgetView, IFrameSink
             lock (_frameLock) { _closed = true; _pixels = null; }
             _bitmap?.Dispose();
             _bitmap = null;
+            FreeSurface();   // the GDI objects of the layered surface
         }
         base.Dispose(disposing);
     }

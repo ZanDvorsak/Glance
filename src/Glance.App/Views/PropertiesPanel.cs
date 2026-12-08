@@ -75,6 +75,8 @@ public sealed class PropertiesPanel : ScrollViewer
             Hint("Widgets keep their places when the size changes; drag or resize them to suit.");
             Section("Background");
             ColorRow("Colour", "BackgroundColor");
+            Check("No background", "NoBackground");
+            Hint("The desktop widget shows your desktop through it. The USB display and full screen show black there.");
         }
         else
         {

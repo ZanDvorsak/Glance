@@ -162,8 +162,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   driven by `WidgetController` (Core, tested): size = theme pixels x `Scale` in physical pixels; only on/off creates or closes the window;
   a drag saves a monitor-relative place (500 ms later, `_settingsWork`) that stays "pending" so an older plan cannot pull it back.
   Layers: `Desktop` = documented `SetWindowPos(HWND_BOTTOM)` + `WS_EX_NOACTIVATE`, raises vetoed in `WM_WINDOWPOSCHANGING`, re-asserted every 2 s
-  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Click-through =
-  `WS_EX_LAYERED|TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
+  (no WorkerW parenting; Win+D hides it); `Normal` (from Desktop `HWND_TOP`: `WidgetZOrder`); `TopMost` (`HWND_TOPMOST` + `SWP_NOACTIVATE`, never `Form.TopMost`). Always a layered window with per-pixel alpha
+  (`UpdateLayeredWindow`), so a theme with "No background" (background alpha 0, `Backgrounds`, Core) shows the desktop; click-through adds `WS_EX_TRANSPARENT`; tray menu "Move widget" lifts it and makes it draggable until the drag ends. `RunnerContext.ApplyOutputs` runs on the
   UI thread (start, 2 s tick, reloads, settings writes, power events, display changes) and never waits for `_gate`. The tray's folder watcher
   goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
   its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before

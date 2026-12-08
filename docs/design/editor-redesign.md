@@ -19,7 +19,9 @@ Start the editor with `--dark` or `--light` to force a theme.
   then page timing (shown from two pages on). The design sits on a neutral stage inside a frame that matches its output:
   an LCD module for small sizes, a monitor with a stand for big ones (`ScreenSizes.FrameFor`). Below it: size and zoom, then Preview window.
 - **Right column:** one inspector. A selected widget shows its properties; with nothing selected it shows **Screen**
-  (name, size presets including the connected monitors, background). Sensor is a button that opens the **sensor picker** (`SensorPickerWindow`).
+  (name, size presets including the connected monitors, background, No background). Sensor is a button that opens the **sensor picker** (`SensorPickerWindow`).
+- **No background** sets the background colour's alpha to 0 (`Theme.NoBackground`, `Backgrounds`): the desktop widget shows the desktop
+  through it (it is now always a per-pixel-alpha layered window), the editor shows a checkerboard, the USB display and full screen show black.
 - **Status bar:** plain text. Last message, sensor source and count, USB display state, tray app state.
 - Setup check, Background service and Keyboard shortcuts moved to the Help menu. FFmpeg install moved to a notice above the stage.
 - Shortcuts: Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S (key bindings, they also work in text boxes), Ctrl+Z/Y, arrows, Delete as before.
@@ -41,6 +43,8 @@ Start the editor with `--dark` or `--light` to force a theme.
   `ControlCommand.WidgetMove/WidgetReset`.
 
 ## Not verified
+- The see-through desktop widget by eye: PrintWindow cannot capture a window drawn with UpdateLayeredWindow, so only its style, size and
+  the log were checked.
 - On the real tray app: Move widget, Reset position and starting the tray from a flyout (no tray ran during this work).
 - With a high-contrast theme, on Windows 10 (MDL2 glyphs), and with a screen reader beyond the automation names.
 - Whether the USB display shows edits live after the redesign: the logic is unchanged, but nobody looked at the display.
