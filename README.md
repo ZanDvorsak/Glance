@@ -17,6 +17,9 @@ and keep them on the display from a small background app.
 - **AIDA64 import**: loads `.axlcd` themes with a preview, maps their items to your sensors.
 - **Sharing**: export a theme as one `.glance` file (images and videos included) and open it on another PC.
 - **Tray app**: shows your theme on the display without the editor, rotates pages, reloads when you save, blanks the screen on exit.
+- **No USB display? Glance works without one.** The tray app can show your theme as a **desktop widget** and as a **screen display**
+  (full screen on a monitor you pick, or a resizable window; F11 switches, Esc closes). Turn them on in the tray icon's menu or in the
+  editor (**Widget & screen**); choose "I don't have a Glance USB display" in Setup check to stop the USB prompts.
 - **Glance service** (Windows service): owns the display and reads all sensors, also before anyone signs in; turns the display
   off when Windows shuts down or sleeps. It never opens your themes: your own tray app or editor draws them and sends finished frames.
 

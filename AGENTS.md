@@ -24,7 +24,7 @@ Read this first, then `README.md` (user-facing) and `docs/PROTOCOL.md` (the disp
 |---|---|
 | `src/Glance.Core` | Everything that is not UI: USB driver, renderer, theme model, sensors, presets, importer, setup checks |
 | `src/Glance.App` | Avalonia 12 editor (code-built UI, no XAML beyond `App.axaml`) |
-| `src/Glance.Runner` | WinForms tray app, normal user rights: renders the saved theme and sends frames to the service |
+| `src/Glance.Runner` | WinForms tray app, normal user rights: renders the saved theme, sends frames to the service, hosts the desktop widget and the screen display |
 | `src/Glance.Service` | Windows service (LocalSystem): owns the USB display, reads the sensors, blanks on shutdown/sleep |
 | `src/Glance.Tests` | xUnit tests for `Glance.Core` |
 | `src/Glance.Demo`, `src/UsbProbe` | Small diagnostic tools, not shipped |
@@ -36,7 +36,7 @@ Read this first, then `README.md` (user-facing) and `docs/PROTOCOL.md` (the disp
 Key files: `Core/Themes/{Theme,ThemePage,Widget,ThemeRenderer,ThemePackage}.cs`, `Core/Display/DisplayPusher.cs`,
 `Core/Usb/Ax206Display.cs`, `Core/Presets/{WidgetPresets,ThemeTemplates}.cs`, `Core/Import/AidaImporter.cs`,
 `Core/Setup/SetupChecks.cs`, `App/MainWindow.cs` (large, the editor's brain), `App/Views/PropertiesPanel.cs`,
-`Runner/RunnerContext.cs`, `Runner/Outputs/{OutputHost,WidgetForm,NativeWin}.cs` (desktop widget), `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
+`Runner/RunnerContext.cs`, `Runner/Outputs/{OutputHost,WidgetForm,ScreenForm,NativeWin}.cs` (desktop widget, screen display), `App/Views/{OutputsWindow,VirtualDisplayWindow}.cs`, `Core/Service/{DisplayServer,RemoteFrameDisplay,DisplayConnector,DisplayAccess,ServicePipeSecurity}.cs`,
 `Service/NativeService.cs`.
 
 ## Build, run, package (PowerShell on Windows)
@@ -76,6 +76,8 @@ Glance.Service (LocalSystem, Windows service, session 0; environment from the Se
 Glance.Runner (tray, normal user, one per session)          Glance.App (editor, normal user)
   reads %AppData%\Glance, renders the theme (DisplayPusher)    RunnerClient --pipe "Glance.Runner.Control.<session>.<sid>"--> tray
   serves the control pipe for this session's editor           draws itself through DisplayConnector when no tray runs
+  on-screen outputs: desktop widget, screen display           virtual display window (FramePump, on its own thread)
+    (FramePump each, same theme as the LCD)
 ```
 
 - **The service never renders.** It never reads a theme, an image, a font or a video, and never starts a process. The user's tray app or
@@ -163,8 +165,19 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   UI thread (start, 2 s tick, reloads, settings writes, power events, display changes) and never waits for `_gate`. The tray's folder watcher
   goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
   its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before
-  it disposes the sensors. The editor's status bar button "Desktop widget" (`OutputsWindow`) writes `Outputs.Widget` and sends nothing (the watcher
-  applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`.
+  it disposes the sensors. The editor's status bar button "Widget & screen" (`OutputsWindow`) writes `Outputs.Widget`/`Outputs.Screen` and sends
+  nothing (the watcher applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`
+  and `VirtualDisplayWindow.cs`.
+- **Screen display** (CR3): `OutputHost` also hosts 0..1 `ScreenForm` (own `FramePump`, same theme), driven by `ScreenController` (Core, tested).
+  `FullScreen` = borderless on the chosen monitor's full rect (gone -> primary), not topmost; Esc or its menu closes it (saves `Mode=Off`); cursor
+  hidden after 3 s. `Window` = sizable, `WindowBounds` monitor-relative, saved 500 ms after a move/resize and kept "pending" like the widget's place.
+  F11 toggles (to full screen on the window's monitor). It renders at `ClientSize` in physical pixels (`FitPolicy`, black bars), and stops
+  rendering when minimised, fully covered (`Occlusion`) or asleep. `ScreenStartGate`: at tray start it opens only with `StartAtSignIn`; otherwise
+  when picked (tray menu **Screen display**: Off / Full screen on each monitor / Window / Start at sign-in) or changed from the editor.
+- **Editor virtual display** (`VirtualDisplayWindow`): a `FramePump` with an Avalonia sink (copy, `Dispatcher.UIThread.Post`, never `Invoke`),
+  target = client size x `RenderScaling`, shown 1:1 (`WriteableBitmap` at the window's DPI, `Stretch.None`). It renders the editor's live
+  in-memory theme; `MainWindow._themeVersion` is bumped on every model change so the pump redraws, and `Closing` stops the pump (bounded) before
+  the sensors are disposed.
 
 ## The display (read `docs/PROTOCOL.md`)
 
@@ -194,7 +207,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   Use `DisplayPusher.QuickStopTimeout` (2 s) for sleep/shutdown. `LastError` is USB trouble (owners reopen via `DisplayPusher.ShouldReopen`);
   `LastRenderError` is a theme that fails to draw (shown, never a reason to reopen). Tests drive it with `FakeDisplay` and short `PusherTiming`.
 - AIDA64 uses the same device; only one program can hold it. The service lets go of it 20 s after the last frame (tray paused, editor not sending).
-- Pages on the display: `DisplayPusher.NextPageIndex` is the pure rotation logic (shared with the virtual display window).
+- Pages on the display: `DisplayPusher.NextPageIndex` is the pure rotation logic (the on-screen outputs' `FramePump` uses it too).
 
 ## Core concepts
 
@@ -207,7 +220,10 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   to the work area), `FitPolicy` (uniform scale + centring), `OutputPlan` (which outputs run), and `FramePump` + `IFrameSink`: a hardware-free
   render loop for any size (BGRA, own thread and renderer, skips identical frames, 10 s forced refresh, `Visible`, bounded `Stop`; UI hosts use the non-blocking `RequestStop`). The USB
   `DisplayPusher` stays separate. `OutputPlanDiff` (what to create/close/change between plans), `WidgetController` (the widget's rules) and
-  `SettingsReload` (how much a reload does), `TraySettingsSync` and `WidgetZOrder` are Core too. The desktop widget (CR2) hosts a pump in the tray app; the screen display (CR3) will too.
+  `SettingsReload` (how much a reload does), `TraySettingsSync`, `WidgetZOrder`, `ScreenController` (the screen display's rules),
+  `ScreenStartGate`, `Occlusion`, `DisplayMonitors` and `RenderGate` (the pump draws only when its theme, theme version, sensor snapshot, page or
+  size changed, the renderer's `RedrawHint` asks, or 10 s passed) are Core too. The desktop widget, the screen display and the editor's
+  virtual display each host a pump.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
 - **`AidaImporter`** reads `.axlcd` (text, one item per line, BGR colour ints) and maps AIDA item codes to sensors. Pages become pages.
@@ -250,7 +266,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   (`.Result`, `.Wait()`, `GetAwaiter().GetResult()`) without a timeout; test such code on `UiLikeContext` (tests), not only under xUnit.
   The tray app opens the display with `TrayDisplayOpener` (Core, tested), never on its UI thread; blocking waits in Core need a timeout
   or a `// sync-wait: <why>` comment (`ConfigureAwaitGuardTests` scans for `.Wait()`, `.Result`, `GetResult()`).
-- Rendering races: the editor mutates the theme while a pusher renders it; renderers catch `InvalidOperationException` and retry next frame.
+- Rendering races: the editor mutates the theme while a pusher or the virtual display's pump renders it; renderers catch `InvalidOperationException` and retry next frame.
 
 ## Verifying changes
 
@@ -287,5 +303,5 @@ dotnet test src/Glance.Tests -c Release      # ~1100 tests, about 20 seconds, no
 - The service has never been installed and run on a real PC by an agent (that needs admin rights and a real install); see the manual
   test plan in `docs/design/runner-service.md`. Before anyone signs in the display stays dark (decision for the user: an admin-chosen
   boot theme would need rendering in SYSTEM again).
-- **In progress:** on-screen outputs for people without the hardware (`docs/design/feature-on-screen-outputs.md`). CR1 (settings, Core types,
-  `FramePump`, no-LCD mode) and CR2 (desktop widget in the tray) are done; CR3 (screen display, `VirtualDisplayWindow` on `FramePump`) is next.
+- On-screen outputs: known limits and what still needs hands and eyes (mixed DPI, unplugging monitors, sleep/wake, start at sign-in) are listed
+  per change request in `docs/design/feature-on-screen-outputs.md`.
