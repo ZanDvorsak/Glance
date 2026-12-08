@@ -120,7 +120,7 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
 - Mutation checks, each caught: placement change recreates (3 fail), no pending place (1), reload always full (4), pump stopped with
   `Dispose` in `WidgetForm` (scan rule), drag not clamped (1).
 - Full suite: 1134 passed, 3 runs. Release build 0 errors.
-- After the review (`docs/reviews/review-desktop-widget.md`): `WidgetZOrderTests` (8), `TraySettingsSyncTests` (7), `StopAll` (2), scan tests
+- After the review (`review-desktop-widget.md` (in git history)): `WidgetZOrderTests` (8), `TraySettingsSyncTests` (7), `StopAll` (2), scan tests
   `Invoke(` in `Runner/Outputs` (2) and no `RELOAD` from `OutputsWindow` (1). Full suite 1154 passed, 3 runs.
 - **By eye** (a scratch harness drove the built `OutputHost`/`WidgetForm`; the installed tray was running, so the built tray app was not started):
   widget drawn crisp at 1x and 1.5x (`PrintWindow`); Desktop layer directly above the desktop window, `TOOLWINDOW` + `NOACTIVATE`, never foreground;
@@ -199,7 +199,7 @@ All outputs show the **same theme as the LCD**: the tray's `RunnerContext.Curren
   `OutputHost` + `ScreenForm` in Window mode at 900x600 and resized to 500x700: crisp text, black bars, clock ticking. `VirtualDisplayWindow`
   alone: crisp at 960x640 and 600x800, an in-place edit with a version bump showed within 0.6 s, ~2 frames/s with a ticking clock, pump
   stopped within the 1 s budget.
-- **After the review** (`docs/reviews/review-screen-display.md`, "Fixes after review"): 18 new tests (`ScreenReviewFixTests`, hint, pump,
+- **After the review** (`review-screen-display.md` (in git history), "Fixes after review"): 18 new tests (`ScreenReviewFixTests`, hint, pump,
   scan and hub tests); each fails with its fix or rule removed. Full suite 1216 passed, 3 runs. Release build 0 errors.
   The window-only fixes (N2 close reasons, N3 snap moves, N5 cloaked/locked wiring) were built, not run.
 

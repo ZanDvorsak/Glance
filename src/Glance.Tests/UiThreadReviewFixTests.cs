@@ -5,7 +5,7 @@ using Glance.Core.Threading;
 
 namespace Glance.Tests;
 
-/// <summary>Findings of docs/reviews/review-ui-thread.md (M1, L1, L2, L4 and the nits); the scanner's own (L3) are in <see cref="UiThreadBlockingScanTests"/>.</summary>
+/// <summary>Findings of review-ui-thread.md in git history (M1, L1, L2, L4 and the nits); the scanner's own (L3) are in <see cref="UiThreadBlockingScanTests"/>.</summary>
 public class UiThreadReviewFixTests
 {
     // ---- M1: the exit blank waits for display work already queued ----

@@ -9,7 +9,7 @@ using Xunit;
 namespace Glance.Tests;
 
 /// <summary>
-/// The findings of the independent review of the atomic-saves branch (docs/reviews/review-atomic-saves.md).
+/// The findings of the independent review of the atomic-saves branch (review-atomic-saves.md in git history).
 /// Each test names the finding it proves. Waits use <see cref="TestTiming"/> (the retry budget is 400 ms in tests).
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]   // file locks and ACLs

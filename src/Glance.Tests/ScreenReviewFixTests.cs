@@ -3,7 +3,7 @@ using Glance.Core.Sensors;
 
 namespace Glance.Tests;
 
-/// <summary>Fixes after the CR3 review (<c>docs/reviews/review-screen-display.md</c>): L1, L2, L3 (cloaked), L4, N5.</summary>
+/// <summary>Fixes after the CR3 review (<c>review-screen-display.md</c> (in git history)): L1, L2, L3 (cloaked), L4, N5.</summary>
 public class ScreenReviewFixTests
 {
     private static readonly MonitorInfo Primary = new(@"\\.\DISPLAY1", new PixelRect(0, 0, 1920, 1080), new PixelRect(0, 0, 1920, 1040), 0, true);

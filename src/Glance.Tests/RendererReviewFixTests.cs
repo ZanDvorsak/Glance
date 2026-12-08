@@ -7,7 +7,7 @@ using SkiaSharp;
 namespace Glance.Tests;
 
 /// <summary>
-/// Findings from the independent review of the M10/M11 fix (`docs/reviews/review-renderer-memory.md`):
+/// Findings from the independent review of the M10/M11 fix (`review-renderer-memory.md` (in git history)):
 /// M1 budget fairness, M2 display-size decodes, L1-L5 and the nits.
 /// </summary>
 public sealed class RendererReviewFixTests : IDisposable

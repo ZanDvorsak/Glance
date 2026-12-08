@@ -8,7 +8,7 @@ using Glance.Core.Themes;
 
 namespace Glance.Tests;
 
-/// <summary>Fixes for the findings of docs/reviews/review-theme-input.md (M1, L1-L5, N1-N5).</summary>
+/// <summary>Fixes for the findings of review-theme-input.md in git history (M1, L1-L5, N1-N5).</summary>
 public class ThemeInputReviewFixTests
 {
     private static string MakePackage(TempDir dir, Theme t)

@@ -7,7 +7,7 @@ using static Glance.Tests.DisplayPusherTests;
 namespace Glance.Tests;
 
 /// <summary>
-/// Tests for the findings of docs/reviews/review-display-loop.md. Each was run against the code before its fix
+/// Tests for the findings of review-display-loop.md in git history. Each was run against the code before its fix
 /// (it failed) and after (it passes); the outputs are recorded in that review's "Fixes after review" section.
 /// </summary>
 public class DisplayLoopReviewTests

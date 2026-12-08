@@ -3,7 +3,7 @@ using Glance.Core.Settings;
 
 namespace Glance.Tests;
 
-/// <summary>Fixes for docs/reviews/review-desktop-widget.md that live in Core.</summary>
+/// <summary>Fixes for review-desktop-widget.md in git history that live in Core.</summary>
 public class WidgetZOrderTests
 {
     [Theory]

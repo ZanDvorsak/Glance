@@ -23,7 +23,7 @@ public sealed class WindowsFactAttribute : FactAttribute
     public WindowsFactAttribute() { if (!OperatingSystem.IsWindows()) Skip = "Windows only."; }
 }
 
-/// <summary>Tests for the findings of docs/reviews/review-autostart-task.md, grouped by finding. The Windows-only ones skip elsewhere.</summary>
+/// <summary>Tests for the findings of review-autostart-task.md in git history, grouped by finding. The Windows-only ones skip elsewhere.</summary>
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public class AutostartReviewFixTests
 {

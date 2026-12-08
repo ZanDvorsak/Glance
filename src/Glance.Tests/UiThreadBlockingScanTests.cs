@@ -29,7 +29,7 @@ public class UiThreadBlockingScanTests
         new("service-control", Editor, @"ServiceControl\.(Query|Start)\(", "asks the Service Control Manager"),
         new("autostart-schtasks", Editor, @"Autostart\.(IsInstalled|Remove|RunElevated)\b", "starts schtasks.exe or sc.exe and waits up to 5-60 s"),
         new("tray-pipe", Editor, @"RunnerClient\.(Send|SendLive)\(", "a control pipe round trip: 0.8-1 s connect + 0.8-5 s reply timeout"),
-        // after the live-lease merge (docs/reviews/review-ui-thread.md M3): the editor's ordered TrayLink. Post, SendAsync and
+        // after the live-lease merge (review-ui-thread.md in git history M3): the editor's ordered TrayLink. Post, SendAsync and
         // SendLiveAsync only queue; these wait for the queue and a round trip (Probe), or for the queue to drain (CloseLink)
         new("tray-link-wait", Editor, @"RunnerClient\.(Probe|CloseLink)\(|\bLink\.(Send|Close)\(", "waits behind the link's queue and one round trip: up to TrayLink.SendTimeout (6 s), or the exit budget"),
         new("service-pipe", Editor, @"DisplayConnector\.\w+\(", "the service's display pipe, or USB when there is no service"),
@@ -51,7 +51,7 @@ public class UiThreadBlockingScanTests
         // the live theme's host takes _gate inside Core, where the tray-gate-lock rule cannot see it (Resumed never waits)
         new("tray-live-lock", Tray, @"_live\.(ExecuteLine|ConnectionClosed|Expire)\(", "TrayLiveHost takes _gate, which a stuck stop holds for up to 18 s"),
 
-        // after the review (docs/reviews/review-ui-thread.md)
+        // after the review (review-ui-thread.md in git history)
         new("sync-over-async", Both, @"\.Wait\(|\.Result\b(?!\s*\.)|\bGetResult\(", "blocks on a task (L3); a bounded wait that must stay needs a ui-thread-ok reason"),
         new("tray-exe-search", Editor, @"AppPaths\.Find\w*\(", "searches the disk for the tray app, in a development build also the build output (nit)"),
         new("tray-gate-lock", Tray, @"\block\s*\(\s*_gate\s*\)", "waits for the display check, which holds _gate for up to 18 s while a transfer is stuck (L2)"),
@@ -177,7 +177,7 @@ public class UiThreadBlockingScanTests
         Assert.Equal(new[] { 3, 4, 5 }, UiThreadScanner.Scan("S.cs", src, rule).Select(h => h.Line).ToArray());
     }
 
-    // ---- desktop widget review (docs/reviews/review-desktop-widget.md) ----
+    // ---- desktop widget review (review-desktop-widget.md in git history) ----
 
     /// <summary><c>Control.Invoke(</c> in any form; <c>BeginInvoke(</c> and a delegate's <c>?.Invoke(</c> are fine.</summary>
     internal static readonly Regex SyncInvoke = new(@"(?<!\?\.)\bInvoke\s*\(", RegexOptions.Compiled);

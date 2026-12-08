@@ -102,7 +102,7 @@ Mutation check after the fix: disabling "skip sensors that already have history"
 
 ## Changed after the independent review
 
-The review (`docs/reviews/review-renderer-memory.md`) found two regressions and some polish; its section "Fixes after review" has the
+The review (`review-renderer-memory.md` (in git history)) found two regressions and some polish; its section "Fixes after review" has the
 proof. Some statements above no longer hold:
 - The budget is no longer first come, first served: animations share it evenly, a cut animation skips frames evenly and keeps its loop
   length, and none keeps fewer than 10 frames.

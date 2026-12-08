@@ -8,7 +8,7 @@ using Glance.Core.Service;
 namespace Glance.Tests;
 
 /// <summary>
-/// Fixes after the security review of the service (docs/reviews/review-runner-service.md). Each test is named after its finding.
+/// Fixes after the security review of the service (review-runner-service.md in git history). Each test is named after its finding.
 /// Same rules as the rest of this class: random pipe names, fake device, fake sessions, the test user trusted as the owner.
 /// </summary>
 public sealed partial class DisplayServiceTests

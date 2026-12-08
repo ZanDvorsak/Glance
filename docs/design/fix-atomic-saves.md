@@ -23,7 +23,7 @@ How it went wrong:
 
 ## The fix
 
-This section describes the code after the review fixes (`docs/reviews/review-atomic-saves.md`, section "Fixes after
+This section describes the code after the review fixes (`review-atomic-saves.md` (in git history), section "Fixes after
 review"). The proof below is for the first version; the review fixes have their own proof in the review file.
 
 ### `Glance.Core.Storage.AtomicFile` (new, the one helper)

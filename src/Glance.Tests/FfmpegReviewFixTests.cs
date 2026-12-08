@@ -7,7 +7,7 @@ using Glance.Core.Themes;
 namespace Glance.Tests;
 
 /// <summary>
-/// Tests for the findings in docs/reviews/review-ffmpeg-elevation.md. Each was run against the code before its fix
+/// Tests for the findings in review-ffmpeg-elevation.md in git history. Each was run against the code before its fix
 /// (and failed) and after it (and passed); the review's "Fixes after review" section has the output.
 /// </summary>
 public class FfmpegLookupTests

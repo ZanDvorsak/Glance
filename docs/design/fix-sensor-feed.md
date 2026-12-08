@@ -1,6 +1,6 @@
 # Fix: the sensor feed (M8, L10 and the sensor dispose nits)
 
-Finding M8 and the nit "Dispose races" in `docs/reviews/review-full-codebase.md`, and L10 in `docs/reviews/review-runner-service.md`.
+Finding M8 and the nit "Dispose races" in `docs/reviews/review-full-codebase.md`, and L10 in `review-runner-service.md` (in git history).
 Branch `claude/fix-sensor-feed-07b0e8`, based on `main` at 8d2d13c (the service owns the sensors since then).
 
 ## What the redesign made obsolete

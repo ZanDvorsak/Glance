@@ -143,7 +143,7 @@ dotnet test src/Glance.Tests -c Release                    -> Passed! Failed: 0,
 
 - The editor's new dialog and crash handler were built but not run by hand (no UI automation here). The dialog reuses the
   existing `ReportWindow`.
-- ~~`Theme.Save` still opens a stored UNC path~~: fixed after review (M1 in `docs/reviews/review-theme-input.md`, section
+- ~~`Theme.Save` still opens a stored UNC path~~: fixed after review (M1 in `review-theme-input.md` (in git history), section
   "Fixes after review"). `Adopt` now goes through `ResolveAsset`, and a network file the user picks is copied into the theme
   at pick time (`PickedFile.Localize`), so the NAS-picture case still works. The same section covers L1-L5 and N1-N5.
 - Colour strings are not validated: the renderer already falls back on unparsable colours.

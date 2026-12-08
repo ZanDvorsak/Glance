@@ -8,7 +8,7 @@ using Glance.Core.Themes;
 namespace Glance.Tests;
 
 /// <summary>
-/// Fixes after the review of no-lcd-foundation (docs/reviews/review-no-lcd-foundation.md). Each was run first against a stub
+/// Fixes after the review of no-lcd-foundation (review-no-lcd-foundation.md in git history). Each was run first against a stub
 /// that kept the reviewed behaviour, and failed; the fix made it pass.
 /// </summary>
 public class NoLcdReviewFixTests : IDisposable

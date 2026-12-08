@@ -128,7 +128,7 @@ public class FfmpegFolderTrustTests
     public void A_non_admin_owner_anywhere_on_the_path_refuses_ffmpeg(int index) =>
         Assert.False(Eval(With(index, o => o with { OwnerSid = "S-1-5-21-1-2-3-1001" })).Trusted);
 
-    // N2 from docs/reviews/review-ffmpeg-elevation.md, now for the one engine
+    // N2 from review-ffmpeg-elevation.md in git history, now for the one engine
     [Theory]
     [InlineData(FolderTrust.CreatorOwner)]
     [InlineData(FolderTrust.OwnerRights)]

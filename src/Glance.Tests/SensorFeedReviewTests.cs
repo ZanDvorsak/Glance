@@ -7,7 +7,7 @@ using LibreHardwareMonitor.Hardware;
 namespace Glance.Tests;
 
 /// <summary>
-/// Findings of the independent review of the sensor-feed branch (docs/reviews/review-sensor-feed.md, "Fixes after review").
+/// Findings of the independent review of the sensor-feed branch (review-sensor-feed.md in git history, "Fixes after review").
 /// No real sensor is read (fake devices), and every pipe has a random name.
 /// </summary>
 public class SensorFeedReviewTests

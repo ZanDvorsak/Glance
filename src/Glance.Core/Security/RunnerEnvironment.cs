@@ -8,7 +8,7 @@ namespace Glance.Core.Security;
 /// environment, which includes <c>HKCU\Environment</c>, so a normal program can set these without a prompt.
 /// </summary>
 /// <remarks>
-/// <para>Measured with .NET 8.0 on Windows 11 (see docs/reviews/review-autostart-task.md, "Fixes after review"):</para>
+/// <para>Measured with .NET 8.0 on Windows 11 (see review-autostart-task.md in git history, "Fixes after review"):</para>
 /// <list type="bullet">
 /// <item><c>DOTNET_STARTUP_HOOKS</c> is blocked by <c>StartupHookSupport=false</c> in the runner's runtimeconfig.json.</item>
 /// <item><c>DOTNET_DiagnosticPorts</c> makes even a self-contained app connect to a pipe of the user's choice (through

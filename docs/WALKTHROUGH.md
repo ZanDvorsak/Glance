@@ -300,7 +300,7 @@ canvas.Scale(s, s);
 `Stop(bool blank)` exists because "close the display" has two meanings. On exit or pause, the screen should go black. On reload or
 error recovery, the display is reopened straight away, and blanking it would cause a visible flicker.
 Windows shutdown, restart, sign-out and sleep also blank it: see `SessionPowerWatcher`, `DisplayPowerPolicy` and `PowerBlank` in
-`src/Glance.Core/Display/`, and `docs/walkthroughs/shutdown-blank.md`.
+`src/Glance.Core/Display/`, and `walkthroughs/shutdown-blank.md` (in git history).
 
 ### 4.4 The theme model
 
@@ -595,7 +595,7 @@ The runner is a WinForms `ApplicationContext` with no main window: a tray icon, 
 
 - **Blank on shutdown and sleep.** A `SessionPowerWatcher` (a hidden top-level window on its own thread) reports Windows shutdown,
   sign-out, sleep and wake. The runner blanks the display within a time limit, quits at a session end, and reopens the display after
-  wake through `Supervise`. See `docs/walkthroughs/shutdown-blank.md`.
+  wake through `Supervise`. See `walkthroughs/shutdown-blank.md` (in git history).
 
 Two Windows details worth knowing:
 

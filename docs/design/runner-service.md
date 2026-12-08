@@ -1,7 +1,7 @@
 # Design: move the elevated work into a Windows service
 
 Status: accepted for implementation on branch `claude/feature-runner-service-8fa395` (from `integration/high-fixes`).
-Problem: review H6/H1 (`docs/reviews/review-autostart-task.md`, "Fixes after review", H1). The logon task starts the elevated
+Problem: review H6/H1 (`review-autostart-task.md` (in git history), "Fixes after review", H1). The logon task starts the elevated
 runner with the user's own environment, so `CORECLR_ENABLE_PROFILING`/`CORECLR_PROFILER_PATH`, `DOTNET_DiagnosticPorts` and other
 `DOTNET_`/`COMPlus_` knobs that any normal program can write to `HKCU\Environment` load code into an administrator process before
 `Main`. The runner cannot block them.
@@ -369,7 +369,7 @@ affected: every mutation itself made its file newer than the last build.) After 
 
 **624 / 624** (542 before this branch + 82 new). Build of the whole solution: 0 errors.
 
-After the security review (`docs/reviews/review-runner-service.md`, section "Fixes after review"): 44 more tests, 34 of them failing
+After the security review (`review-runner-service.md` (in git history), section "Fixes after review"): 44 more tests, 34 of them failing
 before the fixes; 668 / 668 after the fixes, and 607 / 607 after the dead 0.1 helpers and their 61 tests were removed, and 608 / 608 with one more test from the mutation check.
 
 ### Not verified here (needs the user)

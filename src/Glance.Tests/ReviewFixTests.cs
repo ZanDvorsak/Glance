@@ -10,7 +10,7 @@ using Glance.Core.Setup;
 namespace Glance.Tests;
 
 /// <summary>
-/// Fixes after the security review of the service (docs/reviews/review-runner-service.md), apart from the pipe tests in
+/// Fixes after the security review of the service (review-runner-service.md in git history), apart from the pipe tests in
 /// DisplayServiceReviewTests.cs. Each test is named after its finding. Installer behaviour cannot run here (it would install a
 /// service), so for the installer these tests read installer/Glance.iss: they are the "probe" that the script does the right thing.
 /// </summary>

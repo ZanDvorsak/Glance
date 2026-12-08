@@ -14,7 +14,7 @@ public sealed class FfmpegFactAttribute : FactAttribute
     }
 }
 
-/// <summary>Follow-ups from docs/reviews/review-video-frames.md (L1 to L3 and the nits; L4 is in VideoFrameTests).</summary>
+/// <summary>Follow-ups from review-video-frames.md in git history (L1 to L3 and the nits; L4 is in VideoFrameTests).</summary>
 public class VideoReviewFixTests
 {
     private static void WaitFor(Func<bool> condition, string what, int ms = 5000) =>

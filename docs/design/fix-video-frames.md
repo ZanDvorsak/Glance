@@ -11,7 +11,7 @@ Where video runs now (`docs/design/runner-service.md` section 5): ffmpeg is star
 also the virtual display window), always as the user. The service never decodes video. So the redesign moved *where* M9 happens, it
 did not remove any of it: the tray app is the process that runs for days, and the editor preview is the one that resizes.
 
-The renderer-memory fix (M10/M11, `docs/reviews/review-renderer-memory.md`) added a file stamp to video entries (L4: a replaced video
+The renderer-memory fix (M10/M11, `review-renderer-memory.md` (in git history)) added a file stamp to video entries (L4: a replaced video
 file restarts). It did not touch `VideoSource`, the cache key (`path|WxH|fit`) or the sweep (3 s), so it removed nothing from M9 either.
 
 | Problem | Still on `main`? | Evidence |
@@ -110,7 +110,7 @@ Things the tests cannot see (they need the real app, real videos, or a long run)
 
 Known limits: frames are still allocated per frame (`SKImage.FromPixelCopy`), but freed at once.
 
-## 5. Follow-ups after the review (`docs/reviews/review-video-frames.md`)
+## 5. Follow-ups after the review (`review-video-frames.md` (in git history))
 
 - **L1:** the wait for a new size now tolerates a gap of three of the renderer's own frames (at least 1 s), so a renderer that draws
   less than once a second (the tray in USB back-off) still gets the sharp decoder. A decoder that stands in during a resize is kept
