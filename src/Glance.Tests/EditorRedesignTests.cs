@@ -417,3 +417,96 @@ public class NamedBackgroundTests
         Assert.False(Glance.Core.Themes.Backgrounds.IsSeeThrough("White"));
     }
 }
+
+/// <summary>Review of the redesign, M1: Show on saves keep the order they were made in, also while a tray app is being started.</summary>
+public class OutputSaveQueueTests
+{
+    [Fact]
+    public async Task A_change_made_while_the_tray_starts_is_saved_after_the_one_that_started_it()
+    {
+        var launching = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var saved = new List<string>();
+        var tray = TrayState.None;
+        var queue = new OutputSaveQueue(
+            probe: () => tray,
+            launch: () => { launching.Set(); release.Wait(TimeSpan.FromSeconds(10)); tray = TrayState.Answering; return true; },
+            waitForTray: () => tray);
+
+        var on = queue.SaveAsync(turnsOn: true, save: () => { lock (saved) saved.Add("on"); return true; });
+        Assert.True(launching.Wait(TimeSpan.FromSeconds(10)));
+        var off = queue.SaveAsync(turnsOn: false, save: () => { lock (saved) saved.Add("off"); return true; });   // made while the tray starts
+        release.Set();
+        var results = await Task.WhenAll(on, off).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new[] { "on", "off" }, saved);   // the user's last choice ends up in settings.json
+        Assert.Equal(TrayStart.Started, results[0].Tray);
+        Assert.Equal(TrayStart.NotNeeded, results[1].Tray);
+    }
+
+    [Fact]
+    public async Task The_tray_is_asked_again_inside_the_queue_so_a_second_change_does_not_start_another()
+    {
+        int launches = 0;
+        var tray = TrayState.None;
+        var queue = new OutputSaveQueue(() => tray, () => { launches++; tray = TrayState.Answering; return true; }, () => tray);
+        await queue.SaveAsync(true, () => true).WaitAsync(TimeSpan.FromSeconds(10));
+        var second = await queue.SaveAsync(true, () => true).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, launches);
+        Assert.Equal(TrayStart.NotNeeded, second.Tray);
+    }
+
+    [Theory]
+    [InlineData(false, TrayState.None, TrayStart.NotFound)]
+    [InlineData(true, TrayState.NotAnswering, TrayStart.NoAnswer)]
+    [InlineData(true, TrayState.Answering, TrayStart.Started)]
+    public async Task The_tray_start_is_reported(bool launched, TrayState after, TrayStart expected)
+    {
+        bool saveRan = false;
+        var queue = new OutputSaveQueue(() => TrayState.None, () => launched, () => after);
+        var r = await queue.SaveAsync(true, () => saveRan = true).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(expected, r.Tray);
+        Assert.True(saveRan && r.Saved);   // saved anyway: the choice shows when the tray app runs
+    }
+
+    [Fact]
+    public async Task Starting_is_announced_only_when_a_tray_is_started()
+    {
+        int announced = 0;
+        var queue = new OutputSaveQueue(() => TrayState.Answering, () => true, () => TrayState.Answering);
+        await queue.SaveAsync(true, () => true, starting: () => announced++).WaitAsync(TimeSpan.FromSeconds(10));
+        await queue.SaveAsync(false, () => true, starting: () => announced++).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, announced);
+    }
+}
+
+/// <summary>Review of the redesign, L2: a paused tray app is "Paused", not "Not connected".</summary>
+public class PausedTrayStatusTests
+{
+    private static readonly OutputSettings Outputs = new();
+
+    [Fact]
+    public void The_tray_says_paused_and_the_editor_reads_it()
+    {
+        var s = TrayDisplayStatus.Parse("OK Paused | paused");
+        Assert.NotNull(s);
+        Assert.True(s!.Paused);
+        Assert.False(s.HasDisplay);
+        Assert.False(TrayDisplayStatus.Parse("OK x | no display")!.Paused);
+    }
+
+    [Fact]
+    public void A_paused_tray_shows_Paused_on_the_button_and_in_the_status_bar()
+    {
+        var facts = UsbFacts.None with { Tray = TrayDisplayStatus.Parse("OK Paused | paused") };
+        Assert.Equal("Paused", ShowOnStatus.Usb(Outputs, TrayState.Answering, facts).State);
+        Assert.Equal("USB display: paused", ShowOnStatus.UsbLine(Outputs, TrayState.Answering, facts));
+    }
+
+    [Fact]
+    public void No_display_still_reads_not_connected()
+    {
+        var facts = UsbFacts.None with { Tray = TrayDisplayStatus.Parse("OK x | no display") };
+        Assert.Equal("Not connected", ShowOnStatus.Usb(Outputs, TrayState.Answering, facts).State);
+    }
+}

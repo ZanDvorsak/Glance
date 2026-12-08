@@ -34,10 +34,11 @@ public sealed record UsbFacts(bool EditorDriving, string? EditorError, bool Live
 /// <param name="HasDisplay">The tray app has the USB display open.</param>
 /// <param name="Page">1-based page it shows, when it has the display.</param>
 /// <param name="Pages">Pages of the theme it shows.</param>
-public sealed record TrayDisplayStatus(bool HasDisplay, int? Page, int? Pages)
+/// <param name="Paused">The tray app is paused: it let go of the display on purpose (its menu, or the editor's "Turn the display off").</param>
+public sealed record TrayDisplayStatus(bool HasDisplay, int? Page, int? Pages, bool Paused = false)
 {
     /// <summary>
-    /// Reads the reply <c>OK &lt;tray status&gt; | no display</c> or <c>OK &lt;tray status&gt; | page 2/3, pinned=..., ...</c>.
+    /// Reads the reply <c>OK &lt;tray status&gt; | no display</c> (or <c>| paused</c>) or <c>OK &lt;tray status&gt; | page 2/3, pinned=..., ...</c>.
     /// Null for no reply, an error reply or a reply without the display part (an older tray app).
     /// </summary>
     public static TrayDisplayStatus? Parse(string? reply)
@@ -47,6 +48,7 @@ public sealed record TrayDisplayStatus(bool HasDisplay, int? Page, int? Pages)
         if (bar < 0) return null;
         var part = reply[(bar + 3)..].Trim();
         if (part.StartsWith("no display", StringComparison.Ordinal)) return new TrayDisplayStatus(false, null, null);
+        if (part.StartsWith("paused", StringComparison.Ordinal)) return new TrayDisplayStatus(false, null, null, Paused: true);
         if (!part.StartsWith("page ", StringComparison.Ordinal)) return null;
         var numbers = part[5..].Split(',')[0].Split('/');
         if (numbers.Length == 2 && int.TryParse(numbers[0], out var page) && int.TryParse(numbers[1], out var pages) && page >= 1 && pages >= 1)
@@ -70,6 +72,7 @@ public static class ShowOnStatus
         if (facts.LiveViaTray) return new(true, "Your edits", OutputTone.On);
         return tray switch
         {
+            TrayState.Answering when facts.Tray is { Paused: true } => new(true, "Paused", OutputTone.Waiting),
             TrayState.Answering when facts.Tray is { HasDisplay: false } => new(true, "Not connected", OutputTone.Waiting),
             TrayState.Answering => new(true, "Saved theme", OutputTone.On),
             TrayState.None => new(true, "Not shown", OutputTone.Waiting),
@@ -132,6 +135,7 @@ public static class ShowOnStatus
             return Head + (facts.EditorError is not null ? "not working" : "showing your edits" + PageText(facts.EditorPage + 1, facts.PageCount));
         if (tray == TrayState.Answering)
         {
+            if (facts.Tray is { Paused: true }) return Head + "paused";
             if (facts.Tray is { HasDisplay: false }) return Head + "not connected";
             var page = facts.Tray is { Page: { } p, Pages: { } n } ? PageText(p, n) : "";
             return Head + (facts.LiveViaTray ? "showing your edits" : "showing the saved theme") + page;

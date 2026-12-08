@@ -743,7 +743,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             case ControlVerb.Status:
             {
                 string pg;
-                lock (_gate) pg = _pusher is null ? "no display" : $"page {_pusher.CurrentPageIndex + 1}/{Current.Pages.Count}, pinned={(_pusher.PinnedPage is { } p ? (p + 1).ToString() : "no")}, autoRotate={Current.AutoRotate}, live={_live.State.Live is not null}";
+                lock (_gate) pg = _pusher is null ? (_paused ? "paused" : "no display") :   // "paused": the editor says Paused, not Not connected (review L2)
+                     $"page {_pusher.CurrentPageIndex + 1}/{Current.Pages.Count}, pinned={(_pusher.PinnedPage is { } p ? (p + 1).ToString() : "no")}, autoRotate={Current.AutoRotate}, live={_live.State.Live is not null}";
                 return "OK " + _statusItem.Text + " | " + pg;
             }
             case ControlVerb.Reload: _ui.BeginInvoke(() => Reload()); return "OK";
@@ -754,8 +755,10 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             case ControlVerb.Exit: _ui.BeginInvoke(Quit); return "OK";
             // the editor's "Show on" flyout: the same as the tray menu's Move widget and Reset position
             case ControlVerb.WidgetMove:
-                if (!Volatile.Read(ref _settings).Outputs.Widget.Enabled) return ControlCommand.WidgetOffReply;
-                _ui.BeginInvoke(() => _outputs.BeginMove());
+                // from the window as the UI thread last saw it, not the settings (review L1): right after the widget is switched on
+                // the window may not exist yet, and "OK" would promise a drag that never comes
+                if (!_outputs.WidgetShownForOtherThreads) return ControlCommand.WidgetOffReply;
+                _ui.BeginInvoke(() => { if (!_outputs.BeginMove()) _tray.ShowBalloonTip(3000, "Glance", "The widget is not shown. Try Move widget again.", ToolTipIcon.Info); });
                 return "OK";
             case ControlVerb.WidgetReset:
                 _ui.BeginInvoke(() => _outputs.ResetPosition(Volatile.Read(ref _settings).Outputs.Widget.Placement.Scale));

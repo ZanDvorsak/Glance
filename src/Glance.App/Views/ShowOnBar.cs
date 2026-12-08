@@ -27,7 +27,7 @@ public sealed class ShowOnBar : StackPanel
 
     private readonly Func<TrayState> _tray;
     private readonly Action _changed;
-    private readonly SerialWork _saveWork = new();   // saves in the order they were made
+    private readonly OutputSaveQueue _saves = new(RunnerClient.Probe, RunnerClient.Launch, WaitForTray);   // saves in the order they were made
 
     private readonly OutputButton _usb, _widget, _screen;
 
@@ -296,20 +296,23 @@ public sealed class ShowOnBar : StackPanel
 
     private async Task SaveAsync(TextBlock message, Action<OutputSettings> change, bool turnsOn)
     {
-        var tray = _tray();
-        if (turnsOn && tray == TrayState.Unknown) tray = await Task.Run(RunnerClient.Probe);
-        if (ShowOnStatus.ShouldStartTray(turnsOn, tray))
+        // one queued step per change (review M1): start the tray app if needed, wait for it, then save. A change made while a
+        // tray app starts is saved after this one, never overwritten by it (OutputSaveQueue, Core, tested)
+        var result = await _saves.SaveAsync(turnsOn, () => AppSettings.Update(s => change(s.Outputs)),   // ui-thread-ok: OutputSaveQueue runs it on its SerialWork worker
+            starting: () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Say(message, "Starting the Glance tray app...")));
+        switch (result.Tray)
         {
-            Say(message, "Starting the Glance tray app...");
-            if (!await Task.Run(RunnerClient.Launch))
+            case TrayStart.NotFound:
                 Say(message, "Could not start the tray app (Glance.Runner.exe was not found next to the editor). Your choice is saved and shows when the tray app runs.");
-            else if (await Task.Run(WaitForTray) != TrayState.Answering)
+                break;
+            case TrayStart.NoAnswer:
                 Say(message, "The tray app was started but does not answer yet. Your choice is saved; it shows once the tray app is ready.");
-            else message.IsVisible = false;
+                break;
+            case TrayStart.Started:
+                message.IsVisible = false;
+                break;
         }
-        // saved after the tray app answers: a screen display picked while it was not running opens only when the tray sees the change
-        bool saved = await _saveWork.Run(() => AppSettings.Update(s => change(s.Outputs)));
-        if (!saved) Say(message, "Could not save the setting (settings.json is busy or damaged). Try again.");
+        if (!result.Saved) Say(message, "Could not save the setting (settings.json is busy or damaged). Try again.");
         _outputs.Poke();
         _changed();
     }
@@ -334,7 +337,8 @@ public sealed class ShowOnBar : StackPanel
         _widgetMessage.IsVisible = false;
         if (_tray() != TrayState.Answering) { Say(_widgetMessage, "The tray app is not running. Turn the widget on first."); return; }
         var reply = await RunnerClient.SendAsync(command);
-        if (reply == ControlCommand.WidgetOffReply) Say(_widgetMessage, "Turn the widget on first.");
+        if (reply == ControlCommand.WidgetOffReply)   // the tray answers from its window (review L1): on in the settings can still mean "not shown yet"
+            Say(_widgetMessage, _outputs.Value.Widget.Enabled ? "The widget is not on the screen yet. Try again in a moment." : "Turn the widget on first.");
         else if (reply is null) Say(_widgetMessage, "The tray app did not answer. Try again in a moment.");
         else if (!reply.StartsWith("OK", StringComparison.Ordinal))
             Say(_widgetMessage, "This tray app is older than the editor. Use the tray icon's menu: Desktop widget > " + (command == ControlCommand.WidgetMove ? "Move widget." : "Reset position."));

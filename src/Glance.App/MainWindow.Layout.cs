@@ -61,7 +61,6 @@ public sealed partial class MainWindow
 
     // background answers read without waiting (M7)
     private readonly BackgroundProbe<IReadOnlyList<NamedMonitor>> _monitorsProbe = new(DisplayMonitors.Read, Array.Empty<NamedMonitor>());
-    private readonly BackgroundProbe<TrayDisplayStatus?> _trayStatus = new(RunnerClient.DisplayStatus, null);
     private int _ticks;
 
     private Control BuildLayout()
@@ -107,7 +106,7 @@ public sealed partial class MainWindow
         ToolTip.SetTip(_send, "Show your unsaved changes while you edit: on the USB display, and on the widget and full screen when the tray app runs. Save keeps them.");
         AutomationProperties.SetName(_send, "Show edits live");
 
-        _showOn = new ShowOnBar(BuildUsbOptions(), SetLcdEnabledAsync, () => _trayProbe.Value, () => { _trayProbe.Poke(); _trayStatus.Poke(); });
+        _showOn = new ShowOnBar(BuildUsbOptions(), SetLcdEnabledAsync, () => _trayProbe.Value, () => _trayProbe.Poke());
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto,Auto"), Margin = new Thickness(Tokens.S2, Tokens.S2, Tokens.S3, Tokens.S2) };
         grid.Children.Add(menu);
@@ -572,10 +571,9 @@ public sealed partial class MainWindow
     {
         if (_ticks++ % 3 == 0) _showOn.Poke();        // settings.json: the tray menu may have changed an output
         if (_ticks % 10 == 1) _monitorsProbe.Poke();  // monitors come and go
-        if (tray == TrayState.Answering) _trayStatus.Poke();
         var p = _pusher;
         var facts = new UsbFacts(p is not null, p?.LastError ?? p?.LastRenderError, _liveToRunner,
-            tray == TrayState.Answering ? _trayStatus.Value : null, p?.CurrentPageIndex ?? 0, _theme.Pages.Count);
+            tray == TrayState.Answering ? RunnerClient.LastDisplayStatus : null, p?.CurrentPageIndex ?? 0, _theme.Pages.Count);
         _showOn.Update(tray, facts);
         _sensorText.Text = _hub.Status;
         _usbText.Text = ShowOnStatus.UsbLine(_showOn.Outputs, tray, facts);
