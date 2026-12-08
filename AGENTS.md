@@ -113,8 +113,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **Tray control pipe commands** (one line each, reply `OK ...`): `STATUS`, `RELOAD`, `PAUSE`, `RESUME`, `EXIT`, `NEXT`, `PREV`, `PAGE <n>`
   (0 releases), `BRIGHTNESS <0-7>`, `LIVE <base64 folder> <base64 theme json>` (show the editor's unsaved theme; `-` for no folder),
   `LIVE_CLEAR`, `LIVE_KEEP` (heartbeat; `ERR no live theme` asks the editor to send pin, brightness and theme again;
-  `ERR live taken` means another editor took over: stop, do not fight). `STATUS` ends in `| no display`, `| paused` or `| page n/m, ...`. `WIDGET_MOVE` (lift the desktop widget so it can be
-  dragged; `ERR widget off` when its window is not shown) and `WIDGET_RESET` (put it back at its default place), sent by the editor's Show on flyout. Build and parse them only with
+  `ERR live taken` means another editor took over: stop, do not fight). `STATUS` ends in `| no display`, `| paused` or `| page n/m, ...`. Anything else gets `ERR unknown command`
+  (also `WIDGET_MOVE`/`WIDGET_RESET`, which an older editor's Show on flyout sent; moving the widget is in the tray icon's menu only). Build and parse them only with
   `Glance.Core.Control.ControlCommand` (shared by both sides and tested). The server side is `TrayControlServer` + `TrayLiveHost` (Core).
   The **live theme is leased** (`TrayLiveState`, review M5): it ends, with the page pin, on `LIVE_CLEAR` from its own connection,
   when that connection closes, or 5 s (monotonic, sleep not counted, renewed on resume) without a command on it. A page pin also
@@ -168,7 +168,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   goes through `TraySettingsSync` + `SettingsReload.Decide` (Core, content compare): only `Outputs` changed -> no theme read and no USB restart;
   its own writes (`TraySettingsSync.Save`: file, then memory) -> nothing. The tray's exit stops the widget pumps (`FramePump.StopAll`, 500 ms) before
   it disposes the sensors. The editor's "Show on" flyouts (`ShowOnBar`, saves through `OutputSaveQueue`: start the tray if needed, then save, in order) write `Outputs.Widget`/`Outputs.Screen`/`LcdEnabled` and send
-  nothing (the watcher applies it within about a second; `RELOAD` would restart the USB display). A scan test forbids `Invoke(` in `Runner/Outputs`
+  nothing (the watcher applies it within about a second; `RELOAD` would restart the USB display). The widget flyout has no Move or Reset
+  button (removed after testing); its hint points to the tray menu's Move widget for a click-through widget. A scan test forbids `Invoke(` in `Runner/Outputs`
   and `VirtualDisplayWindow.cs`.
 - **Screen display** (CR3): `OutputHost` also hosts 0..1 `ScreenForm` (own `FramePump`, same theme), driven by `ScreenController` (Core, tested).
   `FullScreen` = borderless on the chosen monitor's full rect (gone -> primary), not topmost; Esc or its menu closes it (saves `Mode=Off`); cursor

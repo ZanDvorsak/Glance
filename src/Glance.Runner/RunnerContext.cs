@@ -753,16 +753,6 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
             case ControlVerb.Pause: _ui.BeginInvoke(() => SetPaused(true)); return "OK";
             case ControlVerb.Resume: _ui.BeginInvoke(() => SetPaused(false)); return "OK";
             case ControlVerb.Exit: _ui.BeginInvoke(Quit); return "OK";
-            // the editor's "Show on" flyout: the same as the tray menu's Move widget and Reset position
-            case ControlVerb.WidgetMove:
-                // from the window as the UI thread last saw it, not the settings (review L1): right after the widget is switched on
-                // the window may not exist yet, and "OK" would promise a drag that never comes
-                if (!_outputs.WidgetShownForOtherThreads) return ControlCommand.WidgetOffReply;
-                _ui.BeginInvoke(() => { if (!_outputs.BeginMove()) _tray.ShowBalloonTip(3000, "Glance", "The widget is not shown. Try Move widget again.", ToolTipIcon.Info); });
-                return "OK";
-            case ControlVerb.WidgetReset:
-                _ui.BeginInvoke(() => _outputs.ResetPosition(Volatile.Read(ref _settings).Outputs.Widget.Placement.Scale));
-                return "OK";
             case ControlVerb.Brightness:
                 lock (_gate) { _brightness = Math.Clamp(cmd.Number, 0, 7); _pusher?.SetBrightness(_brightness); }
                 return "OK";
