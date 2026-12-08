@@ -533,7 +533,7 @@ public sealed class MainWindow : Window
 
         // the status text gets the leftover width (and is trimmed with an ellipsis); the buttons and chips wrap instead of overlapping
         var right = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var c in new Control[] { _ffmpegBtn, StatusBtn("Setup check", (_, _) => OpenSetupCheck()), StatusBtn("Desktop widget", async (_, _) => await new OutputsWindow().ShowDialog(this)), StatusBtn("Background service", async (_, _) => await new ServiceWindow().ShowDialog(this)), Chip(_displayDot, _displayText), Chip(_sensorDot, _sensorText) })
+        foreach (var c in new Control[] { _ffmpegBtn, StatusBtn("Setup check", (_, _) => OpenSetupCheck()), StatusBtn("Widget & screen", async (_, _) => await new OutputsWindow().ShowDialog(this)), StatusBtn("Background service", async (_, _) => await new ServiceWindow().ShowDialog(this)), Chip(_displayDot, _displayText), Chip(_sensorDot, _sensorText) })
         {
             c.Margin = new Thickness(8, 2, 0, 2);
             right.Children.Add(c);

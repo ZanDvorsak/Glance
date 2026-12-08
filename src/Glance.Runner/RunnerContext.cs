@@ -39,7 +39,10 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     private readonly ToolStripMenuItem _layerTopItem = new("Always on top");
     private readonly ToolStripMenuItem _clickThroughItem = new("Click-through");
     private readonly ToolStripMenuItem _moveItem = new("Move widget");
-    private readonly OutputHost _outputs;   // the desktop widget (CR3: the screen display); UI thread only
+    private readonly OutputHost _outputs;   // the desktop widget and the screen display; UI thread only
+    // "Screen display" submenu: settings Outputs.Screen, rebuilt each time it opens (the monitors may have changed)
+    private readonly ToolStripMenuItem _screenMenu = new("Screen display");
+    private ScreenStartGate _screenGate = null!;   // start at sign-in: holds a saved screen display closed until the user picks it; UI thread only
     private readonly SensorHub _sensors;
     private readonly ToolStripMenuItem _serviceItem = new("Glance service: checking...") { Enabled = false };
     private volatile string _serviceText = "checking...";
@@ -100,7 +103,9 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _pauseItem.Click += (_, _) => SetPaused(!_paused);
         _usbItem.Checked = _settings.Outputs.LcdEnabled;
         _usbItem.Click += (_, _) => SetLcdEnabled(!_usbItem.Checked);
-        _outputs = new OutputHost(_ui, () => Current, _sensors, SaveWidgetPlacement, Log);
+        _screenGate = new ScreenStartGate(_settings.Outputs.Screen);
+        if (!_screenGate.Armed) Log("Screen display: not opened at start (Start at sign-in is off); it opens when picked in the tray menu");
+        _outputs = new OutputHost(_ui, () => Current, _sensors, SaveWidgetPlacement, (change, what, notSaved) => ChangeOutputs(o => change(o.Screen), what, notSaved), Log);
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Glance") { Enabled = false });
         menu.Items.Add(_statusItem);
@@ -109,6 +114,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         menu.Items.Add(_pauseItem);
         menu.Items.Add(_usbItem);
         menu.Items.Add(BuildWidgetMenu());
+        menu.Items.Add(BuildScreenMenu());
         // at once: NextPage/PrevPage are one Interlocked step, so neither the queue nor _gate (held for seconds by a stuck stop) is needed
         menu.Items.Add("Next page", null, (_, _) => Volatile.Read(ref _pusher)?.NextPage());
         menu.Items.Add("Previous page", null, (_, _) => Volatile.Read(ref _pusher)?.PrevPage());
@@ -553,7 +559,8 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     {
         if (_quitting) return;
         var settings = Volatile.Read(ref _settings);
-        _outputs.Apply(OutputPlan.Decide(settings, RuntimeFacts.From(_power, _paused)));
+        var plan = OutputPlan.Decide(settings, RuntimeFacts.From(_power, _paused));
+        _outputs.Apply(plan with { Screen = _screenGate.Filter(plan.Screen, settings.Outputs.Screen) });   // start at sign-in (Core, tested)
         // not while an option the user just picked is being saved (review N4): the settings in memory do not have it yet
         if (Volatile.Read(ref _widgetSavesPending) == 0) SyncWidgetMenu(settings.Outputs.Widget);
     }
@@ -616,27 +623,85 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         _moveItem.Enabled = w.Enabled;
     }
 
+    /// <summary>
+    /// "Screen display": Off, Full screen on each monitor (by name and resolution), Window, and Start at sign-in. Rebuilt each
+    /// time it opens (monitors come and go). A pick arms the start gate (the user asked for it now) and saves through
+    /// <see cref="ChangeOutputs"/>; the screen opens or changes when the save is applied.
+    /// </summary>
+    private ToolStripMenuItem BuildScreenMenu()
+    {
+        _screenMenu.DropDownItems.Add(new ToolStripMenuItem("Off"));   // a placeholder so the arrow shows; replaced on opening
+        _screenMenu.DropDownOpening += (_, _) => RebuildScreenMenu();
+        return _screenMenu;
+    }
+
+    private void RebuildScreenMenu()
+    {
+        var s = Volatile.Read(ref _settings).Outputs.Screen;
+        var shown = _screenGate.Shown(s);
+        var monitors = DisplayMonitors.Read();   // a few user32 calls; no waiting
+        var current = MonitorMath.Find(s.MonitorId, monitors.Select(m => m.Monitor).ToList());   // a monitor that is gone: where it shows now (the primary)
+
+        var items = new List<ToolStripItem>();
+        void Pick(string what, Action<ScreenOutputSettings> change)
+        {
+            _screenGate.Arm();
+            ChangeOutputs(o => change(o.Screen), "Screen display (" + what + ")");
+        }
+        items.Add(new ToolStripMenuItem("Off", null, (_, _) => Pick("off", x => x.Mode = ScreenMode.Off)) { Checked = shown == ScreenMode.Off });
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            var m = monitors[i];
+            var label = m.Label(i);
+            items.Add(new ToolStripMenuItem("Full screen on " + label, null, (_, _) => Pick("full screen on " + label, x => { x.Mode = ScreenMode.FullScreen; x.MonitorId = m.Monitor.Id; }))
+            {
+                Checked = shown == ScreenMode.FullScreen && current is not null && string.Equals(current.Id, m.Monitor.Id, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        items.Add(new ToolStripMenuItem("Window", null, (_, _) => Pick("window", x => x.Mode = ScreenMode.Window))
+        {
+            Checked = shown == ScreenMode.Window,
+            ToolTipText = "A resizable window that remembers its size and place. F11 switches to full screen on its monitor.",
+        });
+        items.Add(new ToolStripSeparator());
+        bool startAtSignIn = s.StartAtSignIn;
+        items.Add(new ToolStripMenuItem("Start at sign-in", null, (_, _) =>
+            ChangeOutputs(o => o.Screen.StartAtSignIn = !startAtSignIn, "Screen display (start at sign-in " + (startAtSignIn ? "off" : "on") + ")"))
+        {
+            Checked = startAtSignIn,
+            ToolTipText = "Open the screen display when you sign in. Off: it opens only when you pick it here.",
+        });
+        var old = _screenMenu.DropDownItems.Cast<ToolStripItem>().ToList();
+        _screenMenu.DropDownItems.Clear();
+        foreach (var o in old) o.Dispose();
+        _screenMenu.DropDownItems.AddRange(items.ToArray());
+    }
+
     /// <summary>The widget's place after a drag or "Reset position" (UI thread; saved on the worker).</summary>
     private void SaveWidgetPlacement(WidgetPlacement placement) =>
         ChangeWidget(w => w.Placement = placement, "the widget's place", () => _ui.BeginInvoke(() => _outputs.PlacementNotSaved(placement)));
 
+    private void ChangeWidget(Action<WidgetOutputSettings> change, string what, Action? notSaved = null) =>
+        ChangeOutputs(o => change(o.Widget), what, notSaved);
+
     /// <summary>
-    /// Saves a widget option on <see cref="_settingsWork"/> with <see cref="TraySettingsSync.Save"/> (the file, keeping the rest of
-    /// it, then the same change in memory) and applies it. The folder watcher's reload that follows finds nothing new
+    /// Saves an on-screen output option on <see cref="_settingsWork"/> with <see cref="TraySettingsSync.Save"/> (the file, keeping
+    /// the rest of it, then the same change in memory) and applies it. The folder watcher's reload that follows finds nothing new
     /// (<see cref="SettingsReload"/>), so the USB display is not restarted. Returns at once.
     /// </summary>
-    private void ChangeWidget(Action<WidgetOutputSettings> change, string what, Action? notSaved = null)
+    private void ChangeOutputs(Action<OutputSettings> change, string what, Action? notSaved = null)
     {
         Interlocked.Increment(ref _widgetSavesPending);
         var write = _settingsWork.Run(() =>
         {
             try
             {
-                if (!_sync.Save(Volatile.Read(ref _settings), s => change(s.Outputs.Widget)))
+                if (!_sync.Save(Volatile.Read(ref _settings), s => change(s.Outputs)))
                 {
                     Log("Could not save " + what + "; nothing changed");
                     notSaved?.Invoke();
                 }
+                else if (what.StartsWith("Screen display", StringComparison.Ordinal)) Log(what);
             }
             finally { Interlocked.Decrement(ref _widgetSavesPending); }
             PostApplyOutputs();   // also after a failure: the menu goes back to the settings in use
@@ -706,7 +771,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
     /// <summary>How long quitting waits for a background open: the open itself (a pipe connect and hello) plus its blank.</summary>
     private static readonly TimeSpan QuitOpenWait = DisplayPusher.QuickStopTimeout + TimeSpan.FromSeconds(2);
 
-    /// <summary>How long quitting waits for the desktop widgets' render loops to finish their frame (all of them together).</summary>
+    /// <summary>How long quitting waits for the on-screen outputs' render loops (widget, screen display) to finish their frame, all together.</summary>
     private static readonly TimeSpan WidgetPumpStopWait = TimeSpan.FromMilliseconds(500);
 
     private void Quit()
@@ -731,7 +796,7 @@ internal sealed class RunnerContext : ApplicationContext, ITrayDisplayOwner
         // thread (BeginInvoke), so a pump never waits for it.
         var exit = _work.Run(() =>
         {
-            if (!FramePump.StopAll(pumps, WidgetPumpStopWait)) Log("A desktop widget was still drawing when the tray app quit");
+            if (!FramePump.StopAll(pumps, WidgetPumpStopWait)) Log("An on-screen output (widget or screen display) was still drawing when the tray app quit");
             if (!_opener.Close(QuitOpenWait)) Log("A display open was still running when the tray app quit");
             lock (_gate)
             {
