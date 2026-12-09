@@ -87,7 +87,9 @@ public class UndoLoopRaceTests
     [Fact]
     public async Task Copying_the_pages_of_a_theme_that_is_undone_and_redone_never_throws()
     {
-        // The real race on the real types, without rendering in between, so the copy runs millions of times in a second.
+        // The real race on the real types, without rendering in between, so the copy runs hundreds of thousands of times.
+        // A guard, not the proof: four misses in a row are too rare to catch here (the RacingList test does that). Kept short
+        // because it keeps two cores busy while timing-sensitive tests run in parallel (review N4).
         var theme = new Theme();
         theme.Pages.Add(Page("Two"));
         theme.Pages.Add(Page("Three"));
@@ -105,7 +107,7 @@ public class UndoLoopRaceTests
         var sw = Stopwatch.StartNew();
         try
         {
-            while (sw.ElapsedMilliseconds < 1000)
+            while (sw.ElapsedMilliseconds < 250)
             {
                 try
                 {

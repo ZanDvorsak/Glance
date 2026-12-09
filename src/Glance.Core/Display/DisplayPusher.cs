@@ -145,9 +145,9 @@ public sealed class DisplayPusher : IDisposable
     /// <summary>
     /// A copy of the theme's pages that the UI thread cannot change while a background loop draws a frame (this loop, the
     /// on-screen outputs' <see cref="Outputs.FramePump"/>, and the renderer's picture list). The editor edits the same theme
-    /// object on its own thread (undo/redo, adding, deleting and moving pages), without a lock, so the live list can grow,
+    /// object on its own thread (undo/redo, adding, duplicating and deleting pages), without a lock, so the live list can grow,
     /// shrink or swap pages at any moment. Never throws for that: see <see cref="StablePages(IList{ThemePage})"/>.
-    /// LIMIT: the pages are the live objects, so a widget list can still change while it is drawn; the renderer's
+    /// LIMIT: the pages are the live objects, so a widget list can still change while it is drawn; the loops'
     /// <see cref="InvalidOperationException"/> retry covers that. An immutable snapshot for background renderers would remove both.
     /// </summary>
     internal static ThemePage[] StablePages(Theme theme) => StablePages(theme.Pages);
@@ -155,7 +155,8 @@ public sealed class DisplayPusher : IDisposable
     /// <summary>
     /// Copies <paramref name="pages"/> one slot at a time, after reading its count once: slots that are gone by the time they
     /// are read end the copy, and empty slots are dropped. A page added after the count was read waits for the next frame.
-    /// For a moment the copy may mix pages from before and after an undo; the next frame is consistent again.
+    /// For a moment the copy may mix pages from before and after an undo, and an insert or delete in the middle can make one
+    /// copy hold a page twice or miss one; the next frame is consistent again.
     /// (It used <c>ToArray</c> before, which reads the count, then copies the whole block, and throws
     /// <see cref="ArgumentException"/> when the list grew in between. Under fast undo/redo four such misses in a row escaped
     /// three retries as an "unexpected" render error: CI run 48331252544, docs/design/fix-undo-loop-race.md.)
