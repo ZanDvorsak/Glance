@@ -39,6 +39,9 @@ Choose **File > New theme...** (Ctrl+N) to pick a starter theme. They are wired 
 ![New theme](images/02-new-theme.png)
 
 Pick an accent colour and a card style at the top, then **Use this theme** under the one you like.
+The first group is for the 480 × 320 display (**Essentials** shows CPU, GPU, memory and drive C in large figures); under
+**For monitors and desktop widgets** are **Full HD monitor** (1920 × 1080, for full screen), **Desktop sidebar** (420 × 1080, a tall
+widget for a screen edge) and **Status strip** (1600 × 110).
 
 - The starter theme replaces what is in the editor at once, without asking, and Undo cannot bring it back.
   **File > Open...** does the same. Save your changes first. Your saved theme files are not touched.
@@ -109,7 +112,8 @@ whole screen. To use one as a background, see [step 7](#7-pages-screen-size-and-
 ![More widgets](images/06-gallery.png)
 
 Pick an accent and a card style, filter by kind with the **Show** chips, then **Add to screen**. The widgets are wired to your
-sensors and added as a group you can move or restyle.
+sensors and added as a group you can move or restyle. **Large** has bigger readouts for a monitor or a desktop widget (560 px
+wide CPU and GPU readouts, memory, every drive, network, all cores, a big clock, and a 1600 px status strip).
 
 Temperature widgets turn amber at 75 °C and red at 90 °C, whatever accent you picked. So on a warm PC they can look amber in the
 gallery even though the accent is blue. You can change both levels, or turn them off, under **Colour thresholds** in the inspector.

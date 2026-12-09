@@ -328,14 +328,17 @@ public sealed class ThemeRenderer : IDisposable
             line.MoveTo(X(samples[0].ms), Y(samples[0].value));
             for (int i = 1; i < samples.Length; i++) line.LineTo(X(samples[i].ms), Y(samples[i].value));
 
-            using var area = new SKPath(line);
-            area.LineTo(X(samples[^1].ms), box.Bottom);
-            area.LineTo(X(samples[0].ms), box.Bottom);
-            area.Close();
-            using var shader = SKShader.CreateLinearGradient(new SKPoint(0, box.Top), new SKPoint(0, box.Bottom),
-                new[] { color.WithAlpha(110), color.WithAlpha(0) }, null, SKShaderTileMode.Clamp);
-            using var areaPaint = new SKPaint { Style = SKPaintStyle.Fill, Shader = shader, IsAntialias = true };
-            c.DrawPath(area, areaPaint);
+            if (w.FillArea)
+            {
+                using var area = new SKPath(line);
+                area.LineTo(X(samples[^1].ms), box.Bottom);
+                area.LineTo(X(samples[0].ms), box.Bottom);
+                area.Close();
+                using var shader = SKShader.CreateLinearGradient(new SKPoint(0, box.Top), new SKPoint(0, box.Bottom),
+                    new[] { color.WithAlpha(110), color.WithAlpha(0) }, null, SKShaderTileMode.Clamp);
+                using var areaPaint = new SKPaint { Style = SKPaintStyle.Fill, Shader = shader, IsAntialias = true };
+                c.DrawPath(area, areaPaint);
+            }
 
             using var stroke = new SKPaint
             {

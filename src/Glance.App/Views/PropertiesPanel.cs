@@ -108,7 +108,7 @@ public sealed class PropertiesPanel : ScrollViewer
                     Hint("Set Min and Max equal (for example both 0) to fit the graph to the data automatically.");
                     Num("Multiplier", "Multiplier", -1000000, 1000000, 1); Num("History (s)", "HistorySeconds", 5, 900, 5);
                     Position(true);
-                    Section("Line"); Num("Line width", "Thickness", 1, 12, 0.5); Check("Grid lines", "ShowGrid");
+                    Section("Line"); Num("Line width", "Thickness", 1, 12, 0.5); Check("Grid lines", "ShowGrid"); Check("Fill under the line", "FillArea");
                     Section("Colour"); ColorRow("Line", "Color"); ColorRow("Grid", "BackColor"); Thresholds(); break;
                 case WidgetKind.Clock:
                     Section("Content"); Text("Format", "Text");

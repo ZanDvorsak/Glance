@@ -11,11 +11,21 @@ public sealed record PresetOptions(string Accent = "#FF40C4FF", PanelStyle Panel
 /// <summary>The widgets of a preset laid out from (0,0), their overall size, and any sensors that could not be found on this PC.</summary>
 public sealed record PresetResult(List<Widget> Widgets, double Width, double Height, List<string> Missing);
 
+/// <summary>
+/// The slot a template gives a resizable preset: its width, and optionally its height. A card that can stretch fills the height
+/// (never shrinking below its own); the drives preset shows only as many drives as fit in it.
+/// </summary>
+internal readonly record struct PresetFit(double Width, double? Height = null);
+
 public sealed class WidgetPreset
 {
-    private readonly Func<Ctx, PresetResult> _builder;
+    private readonly Func<Ctx, PresetFit?, PresetResult> _builder;
 
     internal WidgetPreset(string id, string name, string category, string description, Func<Ctx, PresetResult> builder)
+        : this(id, name, category, description, (c, _) => builder(c)) { }
+
+    /// <summary>A preset that can lay itself out at another width (templates use it for narrow columns).</summary>
+    internal WidgetPreset(string id, string name, string category, string description, Func<Ctx, PresetFit?, PresetResult> builder)
     { Id = id; Name = name; Category = category; Description = description; _builder = builder; }
 
     public string Id { get; }
@@ -24,7 +34,10 @@ public sealed class WidgetPreset
     public string Description { get; }
 
     /// <summary>Creates the widgets for this PC, laid out from (0,0), using the real sensors found in <paramref name="sensors"/>.</summary>
-    public PresetResult Build(IReadOnlyList<SensorInfo> sensors, PresetOptions options) => _builder(new Ctx(sensors, options));
+    public PresetResult Build(IReadOnlyList<SensorInfo> sensors, PresetOptions options) => _builder(new Ctx(sensors, options), null);
+
+    /// <summary>Like <see cref="Build(IReadOnlyList{SensorInfo}, PresetOptions)"/>, laid out for <paramref name="fit"/> when the preset can resize.</summary>
+    internal PresetResult Build(IReadOnlyList<SensorInfo> sensors, PresetOptions options, PresetFit? fit) => _builder(new Ctx(sensors, options), fit);
 }
 
 /// <summary>Builder context: finds real sensors on this PC and creates consistently styled widgets.</summary>
@@ -116,16 +129,18 @@ internal sealed class Ctx
         new(widgets.Where(x => x is not null).Select(x => x!).ToList(), w, h, Missing.Distinct().ToList());
 }
 
-public static class PresetLibrary
+public static partial class PresetLibrary
 {
-    public static readonly string[] Categories = { "Temperature", "Utilization", "Overview", "System" };
+    public static readonly string[] Categories = { "Temperature", "Utilization", "Overview", "System", "Large" };
 
     public static IReadOnlyList<WidgetPreset> All { get; } = Build();
 
     private static WidgetPreset P(string id, string name, string category, string description, Func<Ctx, PresetResult> build) =>
         new(id, name, category, description, build);
 
-    private static List<WidgetPreset> Build() => new()
+    private static List<WidgetPreset> Build() => Small().Concat(Compact()).Concat(Large()).ToList();
+
+    private static List<WidgetPreset> Small() => new()
     {
         // ---- temperature ---------------------------------------------------------------------------------------
         P("cpu-temp-card", "CPU temperature", "Temperature", "Big value with a level bar. Turns amber at 75 and red at 90.", c =>

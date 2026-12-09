@@ -22,7 +22,7 @@ public sealed class TemplatesWindow : Window
 
     private readonly ISensorSource _sensors;
     private readonly Action<ThemeTemplate, PresetOptions> _onPick;
-    private readonly WrapPanel _cards = new() { Margin = new Thickness(2) };
+    private readonly StackPanel _cards = new() { Margin = new Thickness(2) };   // one heading and one wrap panel of cards per group
     private readonly WrapPanel _accentPanel = new();
     private readonly ComboBox _panelStyle = new() { ItemsSource = Enum.GetValues<PanelStyle>(), SelectedItem = PanelStyle.Glass, MinWidth = 110 };
     private string _accent = Accents[0].argb;
@@ -87,17 +87,31 @@ public sealed class TemplatesWindow : Window
         _cards.Children.Clear();
         var options = new PresetOptions(_accent, _panelStyle.SelectedItem is PanelStyle s ? s : PanelStyle.Glass);
         using var renderer = new ThemeRenderer();
-        foreach (var template in ThemeTemplates.All)
-            _cards.Children.Add(MakeCard(template, options, renderer));
+        // two groups: the Glance display's own size first, then monitors and desktop widgets
+        var built = ThemeTemplates.All.Select(t => (template: t, theme: t.Build(_sensors.Snapshot, options))).ToList();
+        foreach (var group in built.GroupBy(b => PreviewSizing.IsDisplaySize(b.theme.Width, b.theme.Height)).OrderByDescending(g => g.Key))
+        {
+            var heading = Kit.Text(group.Key ? "For the Glance display" : "For monitors and desktop widgets", "section");
+            heading.Margin = new Thickness(0, _cards.Children.Count == 0 ? 0 : Tokens.S4, 0, Tokens.S3);
+            _cards.Children.Add(heading);
+            var row = new WrapPanel();
+            foreach (var (template, theme) in group) row.Children.Add(MakeCard(template, theme, options, renderer));
+            _cards.Children.Add(row);
+        }
     }
 
-    private Control MakeCard(ThemeTemplate template, PresetOptions options, ThemeRenderer renderer)
+    /// <summary>Width of a one-column card, and the preview inside it.</summary>
+    private const double CardWidth = 324, PreviewWidth = 300, PreviewHeight = 200;
+
+    private Control MakeCard(ThemeTemplate template, Theme theme, PresetOptions options, ThemeRenderer renderer)
     {
-        var theme = template.Build(_sensors.Snapshot, options);
-        var image = new Image { Source = Thumbnail(theme, renderer), Width = 300, Height = 200, Stretch = Stretch.Uniform };
+        // monitor-sized themes get a card two or three columns wide, and a tall one a taller preview, so they are not shown tiny
+        int span = PreviewSizing.TemplateSpan(theme.Width, theme.Height);
+        var (boxW, boxH) = PreviewSizing.TemplatePreview(theme.Width, theme.Height, CardWidth, Tokens.S3, CardWidth - PreviewWidth, PreviewHeight);
+        var image = new Image { Source = Thumbnail(theme, renderer, boxW, boxH), MaxWidth = boxW, Height = boxH, Stretch = Stretch.Uniform };
         var stage = new Border { Child = image, CornerRadius = new CornerRadius(Tokens.RadiusControl), ClipToBounds = true, Background = Brushes.Black };
         var name = Kit.Text(template.Name, "section");
-        var pages = Kit.Text(theme.Pages.Count > 1 ? $"{theme.Pages.Count} pages" : "1 page", "caption");
+        var pages = Kit.Text(PreviewSizing.TemplateCaption(theme.Width, theme.Height, theme.Pages.Count), "caption");
         var head = new DockPanel { Margin = new Thickness(0, Tokens.S3, 0, 2) };
         DockPanel.SetDock(pages, Dock.Right);
         head.Children.Add(pages); head.Children.Add(name);
@@ -110,16 +124,25 @@ public sealed class TemplatesWindow : Window
         Avalonia.Automation.AutomationProperties.SetName(use, "Use " + template.Name);
 
         var card = Kit.Surface(new StackPanel { Children = { stage, head, desc, use } }, Tokens.S3);
-        card.Width = 324;
+        if (span < 3) card.Width = PreviewSizing.SpanWidth(span, CardWidth, Tokens.S3);
+        else card.MaxWidth = PreviewSizing.SpanWidth(span, CardWidth, Tokens.S3);   // a narrow window shrinks it rather than cutting it off
+        card.VerticalAlignment = VerticalAlignment.Top;
         card.Margin = new Thickness(0, 0, Tokens.S3, Tokens.S3);
         return card;
     }
 
-    private Bitmap Thumbnail(Theme theme, ThemeRenderer renderer)
+    /// <summary>
+    /// The theme drawn at the size of its preview box (times the window's scaling), not at its own size: a 1920 x 1080 theme drawn
+    /// whole and PNG-encoded on every accent click cost about 90 ms on the UI thread.
+    /// </summary>
+    private Bitmap Thumbnail(Theme theme, ThemeRenderer renderer, double boxW, double boxH)
     {
         renderer.SeedGraphHistory(theme.Pages[0], _sensors);
-        using var bmp = new SKBitmap(new SKImageInfo(theme.Width, theme.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        double scale = Math.Min(1, Math.Min(boxW / theme.Width, boxH / theme.Height) * Math.Max(1, RenderScaling));
+        int w = Math.Max(1, (int)Math.Round(theme.Width * scale)), h = Math.Max(1, (int)Math.Round(theme.Height * scale));
+        using var bmp = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bmp);
+        canvas.Scale((float)(w / (double)theme.Width), (float)(h / (double)theme.Height));
         for (int i = 0; i < 2; i++) renderer.Render(canvas, theme, _sensors, null, theme.Pages[0]);   // twice: the first pass measures text
         using var img = SKImage.FromBitmap(bmp);
         using var data = img.Encode(SKEncodedImageFormat.Png, 100);
