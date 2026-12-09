@@ -27,20 +27,22 @@ internal sealed class Composer
 
     public Composer(IReadOnlyList<SensorInfo> sensors, PresetOptions options) { Sensors = sensors; Options = options; }
 
-    public Theme NewTheme(string name, string background, string firstPageName = "Page 1")
+    public Theme NewTheme(string name, string background, string firstPageName = "Page 1", int width = 480, int height = 320)
     {
-        var t = new Theme { Name = name, BackgroundColor = background };
+        var t = new Theme { Name = name, BackgroundColor = background, Width = width, Height = height };
         t.Pages[0].Name = firstPageName;
         return t;
     }
 
-    public void Add(ThemePage page, string presetId, double x, double y)
+    /// <summary>Places a preset with its top left corner at (x, y), laid out for <paramref name="fit"/> when it can resize; returns what was placed.</summary>
+    public PresetResult Add(ThemePage page, string presetId, double x, double y, PresetFit? fit = null)
     {
         var preset = PresetLibrary.All.First(p => p.Id == presetId);
-        var result = preset.Build(Sensors, Options);
+        var result = preset.Build(Sensors, Options, fit);
         _counts[preset.Name] = _counts.GetValueOrDefault(preset.Name) + 1;
         var group = $"{preset.Name} {_counts[preset.Name]}";
         foreach (var w in result.Widgets) { w.X += x; w.Y += y; w.Group = group; page.Widgets.Add(w); }
+        return result;
     }
 }
 
@@ -100,6 +102,61 @@ public static class ThemeTemplates
             return t;
         }),
 
+        new("essentials", "Essentials", "The classic four, readable from across the desk: CPU, GPU, memory and drive C.", c =>
+        {
+            var t = c.NewTheme("Essentials", Instrument.Background);
+            var p = t.Pages[0];
+            c.Add(p, "cpu-summary", 16, 16); c.Add(p, "gpu-summary", 248, 16);
+            c.Add(p, "memory-summary", 16, 168); c.Add(p, "drive-summary", 248, 168);
+            return t;
+        }),
+
         new("blank", "Blank", "An empty screen. Add widgets with Add or More widgets...", c => c.NewTheme("New theme", "#FF000000")),
+
+        // ---- monitors and desktop widgets: built from the Large presets ----------------------------------------------
+
+        new("full-hd", "Full HD monitor", "For a 1920 × 1080 screen in full screen: CPU and GPU, memory, drives, network, every core and a big clock.", c =>
+        {
+            var t = c.NewTheme("Full HD monitor", Instrument.Background, width: 1920, height: 1080);
+            var p = t.Pages[0];
+            // three 560 px columns, 80 px side margins, 40 px gutters: two rows of cards of one height each, then the drives
+            // across the full width on the same three columns; the whole block is centred vertically
+            const double m = 80, g = 40, col = PresetLibrary.LargeWidth, rowA = 300, rowB = 240;
+            double full = t.Width - 2 * m;
+            int drives = Math.Clamp(PresetLibrary.DriveLetters(c.Sensors).Count, 1, PresetLibrary.MaxDriveRows);
+            double drivesH = PresetLibrary.DrivesHeight((drives + 2) / 3, full);
+            double y = Math.Max(m, Math.Round((t.Height - (rowA + g + rowB + g + drivesH)) / 2));
+            double[] x = { m, m + col + g, m + 2 * (col + g) };
+            c.Add(p, "large-cpu", x[0], y, new PresetFit(col, rowA));
+            c.Add(p, "large-gpu", x[1], y, new PresetFit(col, rowA));
+            c.Add(p, "large-clock", x[2], y, new PresetFit(col, rowA));
+            y += rowA + g;
+            c.Add(p, "large-cores", x[0], y, new PresetFit(col, rowB));
+            c.Add(p, "large-memory", x[1], y, new PresetFit(col, rowB));
+            c.Add(p, "large-network", x[2], y, new PresetFit(col, rowB));
+            y += rowB + g;
+            c.Add(p, "large-drives", m, y, new PresetFit(full, t.Height - m - y));
+            return t;
+        }),
+
+        new("sidebar", "Desktop sidebar", "A tall 420 × 1080 desktop widget for a screen edge: clock, CPU, GPU, memory, network and drives.", c =>
+        {
+            var t = c.NewTheme("Desktop sidebar", Instrument.Background, width: 420, height: 1080);
+            var p = t.Pages[0];
+            const double m = 16, g = 12;
+            var fit = new PresetFit(t.Width - 2 * m);
+            double y = m;
+            foreach (var id in new[] { "large-clock", "large-cpu", "large-gpu", "large-memory", "large-network" })
+                y += c.Add(p, id, m, y, fit).Height + g;
+            c.Add(p, "large-drives", m, y, fit with { Height = t.Height - m - y });   // as many drives as still fit
+            return t;
+        }),
+
+        new("status-strip", "Status strip", "A 1600 × 110 strip for under or over a monitor: temperatures, loads, memory, drive, download and the time.", c =>
+        {
+            var t = c.NewTheme("Status strip", Instrument.Background, width: 1600, height: 110);
+            c.Add(t.Pages[0], "large-strip", 0, 0);
+            return t;
+        }),
     };
 }

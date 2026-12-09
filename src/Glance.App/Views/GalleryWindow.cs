@@ -21,6 +21,9 @@ public sealed class GalleryWindow : Window
         ("Pink", "#FFF472B6"), ("Red", "#FFFF6B6B"), ("White", "#FFFFFFFF"),
     };
 
+    /// <summary>Width of a one-column card.</summary>
+    private const double CardWidth = 300;
+
     private readonly ISensorSource _sensors;
     private readonly Action<WidgetPreset, PresetOptions> _onAdd;
     private readonly WrapPanel _cards = new() { Margin = new Thickness(2) };
@@ -122,10 +125,14 @@ public sealed class GalleryWindow : Window
 
     private Control MakeCard(WidgetPreset preset, PresetResult result, PresetOptions options, ThemeRenderer renderer)
     {
-        // shown at real size, but scaled down (never up) when a widget is wider than the card
+        // shown at real size, but scaled down (never up) when a widget is wider than the card; large presets get a card half a
+        // row or a whole row wide (PreviewSizing) so they keep a readable size instead of shrinking into a one-column card
+        int span = PreviewSizing.GallerySpan(result.Width);
         var image = new Image { Source = Thumbnail(result, renderer), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center };
         // shown on a plain dark screen, the way the widgets look on a display
-        var stage = new Border { Child = image, Height = 190, CornerRadius = new CornerRadius(Tokens.RadiusControl), Padding = new Thickness(Tokens.S3), ClipToBounds = true };
+        var stage = new Border { Child = image, CornerRadius = new CornerRadius(Tokens.RadiusControl), Padding = new Thickness(Tokens.S3), ClipToBounds = true };
+        if (span == 1) stage.Height = 190;
+        else { stage.MinHeight = 190; stage.MaxHeight = 360; }
         stage.Res(Border.BackgroundProperty, "Glance.Bezel");
         var name = Kit.Text(preset.Name, "section");
         name.Margin = new Thickness(0, Tokens.S3, 0, 2);
@@ -156,7 +163,10 @@ public sealed class GalleryWindow : Window
         stack.Children.Add(add);
 
         var card = Kit.Surface(stack, Tokens.S3);
-        card.Width = 300;
+        // a three-column card takes what the window has room for (MaxWidth), so a narrow window shrinks it instead of cutting it off
+        if (span < 3) card.Width = PreviewSizing.GalleryCardWidth(result.Width, CardWidth, Tokens.S3);
+        else card.MaxWidth = PreviewSizing.GalleryCardWidth(result.Width, CardWidth, Tokens.S3);
+        card.VerticalAlignment = VerticalAlignment.Top;
         card.Margin = new Thickness(0, 0, Tokens.S3, Tokens.S3);
         return card;
     }

@@ -130,18 +130,18 @@ public class TemplateTests
     }
 
     [Fact]
-    public void Every_template_fits_the_480_by_320_screen()
+    public void Every_template_fits_its_screen_and_the_LCD_ones_are_480_by_320()
     {
         foreach (var template in ThemeTemplates.All)
         {
             var theme = template.Build(Fake.Typical(), Options);
-            Assert.Equal((480, 320), (theme.Width, theme.Height));
+            if (template.Id is not ("full-hd" or "sidebar" or "status-strip")) Assert.Equal((480, 320), (theme.Width, theme.Height));
             foreach (var page in theme.Pages)
                 foreach (var w in page.Widgets.Where(w => w.Kind is WidgetKind.Panel or WidgetKind.Bar or WidgetKind.Gauge or WidgetKind.Graph))
                 {
                     Assert.True(w.X >= -0.5 && w.Y >= -0.5, $"{template.Id}: '{w.Name}' starts off-screen");
-                    Assert.True(w.X + w.Width <= 480.5, $"{template.Id}: '{w.Name}' runs past the right edge");
-                    Assert.True(w.Y + w.Height <= 320.5, $"{template.Id}: '{w.Name}' runs past the bottom edge");
+                    Assert.True(w.X + w.Width <= theme.Width + 0.5, $"{template.Id}: '{w.Name}' runs past the right edge");
+                    Assert.True(w.Y + w.Height <= theme.Height + 0.5, $"{template.Id}: '{w.Name}' runs past the bottom edge");
                 }
         }
     }

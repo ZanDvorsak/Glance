@@ -40,6 +40,9 @@ internal static class Fake
             S("/gpu-nvidia/0/clock/1", gpu, "GPU Memory", "Clock", 10500, "MHz"),
             S("/gpu-nvidia/0/power/0", gpu, "GPU Package", "Power", 150, "W"),
             S("/gpu-nvidia/0/fan/0", gpu, "GPU Fan", "Fan", 1200, "RPM"),
+            S("/gpu-nvidia/0/smalldata/0", gpu, "GPU Memory Free", "SmallData", 6752, "MB"),
+            S("/gpu-nvidia/0/smalldata/1", gpu, "GPU Memory Used", "SmallData", 5530, "MB"),
+            S("/gpu-nvidia/0/smalldata/2", gpu, "GPU Memory Total", "SmallData", 12282, "MB"),
 
             S("/ram/load/0", "Total Memory", "Memory", "Load", 60, "%"),
             S("/ram/data/0", "Total Memory", "Memory Used", "Data", 20, "GB"),

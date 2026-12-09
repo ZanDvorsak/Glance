@@ -65,6 +65,8 @@ public partial class Widget : ObservableObject
     /// <summary>How many seconds of history a Graph shows.</summary>
     [ObservableProperty] private double _historySeconds = 60;
     [ObservableProperty] private bool _showGrid = true;
+    /// <summary>Graph only: shade the area under the line. Off draws the line alone.</summary>
+    [ObservableProperty] private bool _fillArea = true;
 
     // ---- value thresholds (Sensor text, Bar, Gauge, Graph); 0 = off --------------------------------------------
     [ObservableProperty] private double _warnAt;
