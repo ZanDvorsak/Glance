@@ -111,6 +111,9 @@ whole screen. To use one as a background, see [step 7](#7-pages-screen-size-and-
 Pick an accent and a card style, filter by kind with the **Show** chips, then **Add to screen**. The widgets are wired to your
 sensors and added as a group you can move or restyle.
 
+Temperature widgets turn amber at 75 °C and red at 90 °C, whatever accent you picked. So on a warm PC they can look amber in the
+gallery even though the accent is blue. You can change both levels, or turn them off, under **Colour thresholds** in the inspector.
+
 ## 7. Pages, screen size and background
 
 - **Pages**: the tabs above the stage. **+** adds a page. Double-click a tab to rename it. Right-click a tab, or use the
