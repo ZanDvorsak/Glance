@@ -2,24 +2,28 @@
 
 A modern, open replacement for AIDA64's LCD customizer, for small USB displays that use the AX206-style protocol
 (USB ID `1908:0102`, 480×320). Design your own screens with live hardware data, backgrounds, gauges, graphs and pages,
-and keep them on the display from a small background app.
+and keep them on the display, on your desktop as a widget, or full screen on a monitor.
 
-> Status: early. Windows first. New here? Read the [tutorial](docs/TUTORIAL.md) (with screenshots).
+> Status: early. Windows only. Works with or without the USB display. New here? Read the [tutorial](docs/TUTORIAL.md) (with screenshots).
 
-![Glance editor](docs/images/02-editor.png)
+![Glance editor](docs/images/03-editor.png)
 
 ## What it does
 
-- **Editor** (Avalonia): live preview, drag and resize, undo/redo, pages, premade widgets, a virtual display for demos without the hardware.
-- **Widgets**: text, sensor values, clock, bars, gauges, history graphs, images, GIFs, video (needs FFmpeg), panels. Colour thresholds.
+- **Editor** (Avalonia): live preview framed like the screen it is for, drag and resize, undo/redo, pages, size presets
+  (LCDs, HD, your own monitors), a sensor picker with live values, a preview window. Follows Windows' light or dark mode and accent colour.
+- **Show on**: buttons at the top of the editor turn the outputs on and off and set them up: the **USB display**, a **desktop widget**
+  (on the desktop, a normal window or always on top; click-through) and **full screen** (on a monitor you pick, or in a window;
+  F11 switches, Esc closes). **Show edits live** shows unsaved changes on them while you edit.
+- **No USB display? Glance works without one.** Choose "I don't have a Glance USB display" in the setup check and use the desktop
+  widget or full screen. With **No background**, the desktop widget shows only your widgets over the desktop.
+- **Widgets**: text, sensor values, clock, bars, gauges, history graphs, pictures, GIFs, video (needs FFmpeg), panels. Colour thresholds.
 - **Sensors**: everything LibreHardwareMonitor can read (CPU, GPU, motherboard, fans, voltages, drives), plus drive space. Searchable by group and type.
 - **Starter themes and premade widgets**: five ready-made themes (minimal, dashboard, gaming, a two-page overview, desk clock) and a gallery of about 30 cards, gauges, rings and graphs that bind to your own sensors.
 - **AIDA64 import**: loads `.axlcd` themes with a preview, maps their items to your sensors.
-- **Sharing**: export a theme as one `.glance` file (images and videos included) and open it on another PC.
-- **Tray app**: shows your theme on the display without the editor, rotates pages, reloads when you save, blanks the screen on exit.
-- **No USB display? Glance works without one.** The tray app can show your theme as a **desktop widget** and as a **screen display**
-  (full screen on a monitor you pick, or a resizable window; F11 switches, Esc closes). Turn them on in the tray icon's menu or in the
-  editor (**Widget & screen**); choose "I don't have a Glance USB display" in Setup check to stop the USB prompts.
+- **Sharing**: export a theme as one `.glance` file (pictures, videos and fonts included) and open it on another PC.
+- **Tray app**: keeps your saved theme on the USB display, the desktop widget and full screen without the editor, rotates pages,
+  reloads when you save, blanks the USB display on exit.
 - **Glance service** (Windows service): owns the display and reads all sensors, also before anyone signs in; turns the display
   off when Windows shuts down or sleeps. It never opens your themes: your own tray app or editor draws them and sends finished frames.
 
@@ -49,8 +53,8 @@ dotnet build Glance.sln -c Release
 ```
 
 Run `Glance.Runner` (the tray app) and `Glance.App` (the editor) from their `bin\Release` folders. Without the service they use the
-basic sensors. `Glance.Service.exe --console` runs the service code in a console (from an elevated prompt) for development; the
-installer is the normal way to set it up.
+basic sensors. In a Debug build, `Glance.Service.exe --console` runs the service code in a console (from an elevated prompt) for
+development; the installer is the normal way to set it up.
 
 ## Tests
 
@@ -58,7 +62,7 @@ installer is the normal way to set it up.
 dotnet test src/Glance.Tests -c Release
 ```
 
-About 610 unit tests cover the logic that does not need the display or an installed service. They also run on GitHub for every push.
+About 1300 unit tests cover the logic that does not need the display or an installed service. They also run on GitHub for every push.
 
 ## Package and installer
 
@@ -77,12 +81,14 @@ folder and find each other there.
 |---|---|
 | `src/Glance.Core` | Display driver, renderer, themes, sensors, presets, importer, service rules |
 | `src/Glance.App` | Avalonia editor |
-| `src/Glance.Runner` | Tray app (normal user rights): draws your theme and sends it to the service |
+| `src/Glance.Runner` | Tray app (normal user rights): draws your theme, sends it to the service, and shows the desktop widget and full screen |
 | `src/Glance.Service` | Windows service (LocalSystem): owns the display, reads the sensors |
 | `src/Glance.Tests` | Unit tests |
-| `src/UsbProbe` | Small diagnostic tool for the USB protocol |
+| `src/Glance.Demo`, `src/UsbProbe` | Small diagnostic tools, not shipped |
 | `build/` | Publish and installer scripts |
 | `installer/` | Inno Setup definition |
 | `assets/` | Application icon |
+| `docs/TUTORIAL.md` | The tutorial, with screenshots in `docs/images/` |
 | `docs/PROTOCOL.md` | The display's USB protocol, reverse-engineered from a capture |
+| `docs/design/`, `docs/reviews/`, `docs/walkthroughs/`, `docs/WALKTHROUGH.md` | Design notes, reviews, per-change walkthroughs and a walkthrough of the code |
 | `AGENTS.md` | Notes for AI coding agents working on this repo |
