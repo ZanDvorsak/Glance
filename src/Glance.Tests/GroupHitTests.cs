@@ -54,13 +54,27 @@ public class GroupHitTests
     [Fact]
     public void The_clickable_box_is_the_drawn_union_box()
     {
-        var (t, left, right) = TwoPanelGroup();
+        // members on a diagonal, so two corners and the middle of every edge of the box are empty space
+        var t = Fake.Canvas(400, 300);
+        var a = new Widget { Kind = WidgetKind.Panel, X = 20, Y = 20, Width = 20, Height = 20, Group = "G" };
+        var b = new Widget { Kind = WidgetKind.Panel, X = 120, Y = 80, Width = 20, Height = 20, Group = "G" };
+        t.Widgets.Add(a); t.Widgets.Add(b);
         Draw(t);
-        var box = GroupOps.Union(new[] { left, right });
-        // just inside each edge of the box: everything that is not on a member is a group hit
-        foreach (var (x, y) in new[] { (box.Left + 0.5f, box.Top + 0.5f), (box.Right - 0.5f, box.Bottom - 0.5f), (box.MidX, box.MidY) })
-            Assert.NotNull(GroupOps.HitTest(t.Widgets, x, y));
-        Assert.Null(GroupOps.HitTest(t.Widgets, box.Right + 0.5f, box.MidY));
+        var box = GroupOps.Union(new[] { a, b });
+        const float e = 0.5f;
+
+        var inside = new[]
+        {
+            (box.Right - e, box.Top + e), (box.Left + e, box.Bottom - e),          // the two empty corners
+            (box.MidX, box.Top + e), (box.MidX, box.Bottom - e),                    // top and bottom edges
+            (box.Left + e, box.MidY), (box.Right - e, box.MidY),                    // left and right edges
+        };
+        foreach (var (x, y) in inside)
+            Assert.Equal(new GroupOps.PressHit(b, false), GroupOps.HitTest(t.Widgets, x, y));
+
+        var outside = new[] { (box.MidX, box.Top - e), (box.MidX, box.Bottom + e), (box.Left - e, box.MidY), (box.Right + e, box.MidY) };
+        foreach (var (x, y) in outside)
+            Assert.Null(GroupOps.HitTest(t.Widgets, x, y));
     }
 
     [Fact]
@@ -127,6 +141,29 @@ public class GroupHitTests
         Draw(t);
         left.Visible = false; right.Visible = false;
         Assert.Null(GroupOps.HitTest(t.Widgets, 80, 40, selected: left));
+    }
+
+    [Fact]
+    public void A_hidden_selected_member_gives_way_to_the_topmost_group()
+    {
+        var (t, _, _) = TwoPanelGroup();
+        var hiddenMid = new Widget { Kind = WidgetKind.Panel, X = 70, Y = 25, Width = 10, Height = 10, Group = "G" };
+        var h1 = new Widget { Kind = WidgetKind.Panel, X = 0, Y = 0, Width = 10, Height = 10, Group = "H" };
+        var h2 = new Widget { Kind = WidgetKind.Panel, X = 190, Y = 90, Width = 10, Height = 10, Group = "H" };
+        t.Widgets.Add(hiddenMid); t.Widgets.Add(h1); t.Widgets.Add(h2);   // H is above G
+        Draw(t);
+        hiddenMid.Visible = false;
+        // G's box (from its visible members) still covers the gap, but a hidden selection draws no box, so it claims nothing
+        Assert.Equal(new GroupOps.PressHit(h2, false), GroupOps.HitTest(t.Widgets, 80, 40, selected: hiddenMid));
+    }
+
+    [Fact]
+    public void A_selection_from_another_page_is_never_the_head()
+    {
+        var (t, _, right) = TwoPanelGroup();
+        Draw(t);
+        var elsewhere = new Widget { Kind = WidgetKind.Panel, X = 20, Y = 20, Width = 40, Height = 40, Group = "G" };   // same group name, not on this page
+        Assert.Equal(new GroupOps.PressHit(right, false), GroupOps.HitTest(t.Widgets, 80, 40, selected: elsewhere));
     }
 
     [Fact]

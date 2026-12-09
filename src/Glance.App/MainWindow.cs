@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window
     // drag / resize state
     private bool _dragging;
     private Point _dragOffset;
+    private Point? _hoverPoint;   // the pointer over the preview (theme pixels), so Alt can refresh the cursor without a move
     private List<(Widget w, double x, double y)> _dragMembers = new();
     private GalleryWindow? _gallery;
     private int _presetsAdded;
@@ -960,7 +961,7 @@ public sealed partial class MainWindow : Window
     {
         var p = ToTheme(e.GetPosition(_preview));
         if (_handle != Handle.None && _selected is not null) { ResizeTo(p, e.KeyModifiers.HasFlag(KeyModifiers.Shift)); return; }
-        if (!_dragging || _selected is null) { UpdateCursor(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt)); return; }
+        if (!_dragging || _selected is null) { _hoverPoint = p; UpdateCursor(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt)); return; }
         double nx = Math.Round(p.X - _dragOffset.X), ny = Math.Round(p.Y - _dragOffset.Y);
         var head = _dragMembers.FirstOrDefault(m => ReferenceEquals(m.w, _selected));
         if (head.w is null) { _selected.X = nx; _selected.Y = ny; return; }
@@ -974,6 +975,14 @@ public sealed partial class MainWindow : Window
         if (_selected is null) return;
         var members = !single && !string.IsNullOrEmpty(_selected.Group) ? _theme.Widgets.Where(w => w.Group == _selected.Group).ToList() : new List<Widget> { _selected };
         foreach (var w in members) { w.X += dx; w.Y += dy; }
+    }
+
+    /// <summary>Alt pressed or released while the pointer rests over the preview: Alt ignores group boxes, so the cursor
+    /// over a group's empty space changes between move and arrow.</summary>
+    private void OnAltKey(KeyEventArgs e, bool down)
+    {
+        if (e.Key is not (Key.LeftAlt or Key.RightAlt) || _hoverPoint is not { } p || _dragging || _handle != Handle.None) return;
+        UpdateCursor(p, down);
     }
 
     /// <summary>Resize cursors over the selection's handles; the move cursor over anything a press would drag

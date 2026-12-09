@@ -60,7 +60,7 @@ widget for a screen edge) and **Status strip** (1600 × 110).
 - **Middle**: the page tabs, then your design in a frame like the screen it is for. Below it are the size, the **Zoom** and the
   **Preview window** button.
 - **Right**: the inspector. It shows the selected widget's settings. With nothing selected it shows **Screen**: the theme's
-  name, size and background. Click an empty part of the stage to get back to **Screen**.
+  name, size and background. Click beside the design, or on empty space outside every group, to get back to **Screen**.
 - **Status bar**: the last message on the left. On the right: where the sensors come from, what the USB display shows, and whether the tray app runs.
 
 Glance follows Windows' light or dark mode and its accent colour. The window needs at least 1280 × 680 pixels.
@@ -81,8 +81,9 @@ Glance follows Windows' light or dark mode and its accent colour. The window nee
   installed font. Bold and italic on a font file are simulated, so for a real bold style pick that style's own font file.
 - **Colour thresholds** change the colour with the value (for example amber at 75 and red at 90 for temperatures).
 - Widgets that came from the same ready-made widget share a **Group**. A group moves and resizes as one: select any part and an
-  outline with handles appears around the whole group. Dragging a handle scales every part, text and thickness included
-  (hold **Shift** to keep the shape). Hold **Alt** while dragging to move just one piece.
+  outline with handles appears around the whole group. Drag from anywhere inside that outline, the empty space between parts
+  included, to move the group. Dragging a handle scales every part, text and thickness included
+  (hold **Shift** to keep the shape). Hold **Alt** while dragging a piece to move just that piece.
 - **Make your own group**: Ctrl+click or Shift+click several layers in **Layers**, then click the group button above the list.
   The ungroup button next to it splits a group again.
 - The buttons above **Layers** bring the selected widget forward, send it backward, duplicate, group, ungroup and delete it.
@@ -123,7 +124,7 @@ gallery even though the accent is blue. You can change both levels, or turn them
 - **Pages**: the tabs above the stage. **+** adds a page. Double-click a tab to rename it. Right-click a tab, or use the
   **...** button, to rename, duplicate or delete the page.
 - With two pages or more, **Rotate pages** switches pages by itself, and **This page** sets how many seconds the page is shown.
-- **Size**: click an empty part of the stage to see **Screen** in the inspector. **Preset** has the usual display sizes and
+- **Size**: click beside the design (or on empty space outside every group) to see **Screen** in the inspector. **Preset** has the usual display sizes and
   your own monitors; **Width** and **Height** set any size. Widgets keep their places when the size changes.
   The USB display is always 480 × 320: a theme of another size is shrunk to fit it, with black bars.
 

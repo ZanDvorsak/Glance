@@ -234,7 +234,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   size changed, the renderer's `RedrawHint` asks, or 10 s passed) are Core too. The desktop widget, the screen display and the editor's
   virtual display each host a pump.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
-  **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
+  **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor;
+  a press anywhere in a group's drawn box (`GroupOps.Union`), gaps included, picks the group (`GroupOps.HitTest`, tested; Alt = direct hits only).
   The **Large** category and the summary cards (`LargePresets.cs`, `docs/design/large-presets.md`) use the instrument look of `Instrument`:
   Bahnschrift numbers placed by baseline, muted labels, thin tracks, graphs without fill (`Widget.FillArea`). Resizable presets take a slot
   from templates (`PresetFit`: width, optional height; drives show as many as fit). Templates set `Theme.Width`/`Height` (Essentials 480 x 320,
