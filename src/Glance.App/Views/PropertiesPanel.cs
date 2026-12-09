@@ -316,7 +316,7 @@ public sealed class PropertiesPanel : ScrollViewer
         Text("Font file", "FontFile");
         PathProblem("FontFile");
         BrowseButton("FontFile", "Use a font file...", PickFont);
-        Hint("A font file (.ttf, .otf) replaces the font above and is saved and exported with the theme. Clear the box to go back to the installed font.");
+        Hint("A font file (.ttf, .otf, .ttc) replaces the font above and is saved and exported with the theme. Clear the box to go back to the installed font.");
     }
 
     /// <summary>Screen size presets: the usual LCDs, Full HD and this PC's monitors (<see cref="ScreenSizes"/>).</summary>

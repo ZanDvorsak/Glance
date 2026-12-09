@@ -76,7 +76,7 @@ public static class ThemeTemplates
             return t;
         }),
 
-        new("pages", "Overview + history", "Two pages that rotate: an overview, then live graphs of CPU and GPU temperature.", c =>
+        new("pages", "Overview and history", "Two pages that rotate: an overview, then live graphs of CPU and GPU temperature.", c =>
         {
             var t = c.NewTheme("Overview and history", "#FF0C0E13", "Overview");
             var overview = t.Pages[0];
@@ -100,6 +100,6 @@ public static class ThemeTemplates
             return t;
         }),
 
-        new("blank", "Blank", "An empty screen. Add widgets from the gallery or the palette.", c => c.NewTheme("New theme", "#FF000000")),
+        new("blank", "Blank", "An empty screen. Add widgets with Add or More widgets...", c => c.NewTheme("New theme", "#FF000000")),
     };
 }

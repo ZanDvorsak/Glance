@@ -475,7 +475,7 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// Work started and not awaited (review L1): if it fails, the error goes to editor.log and the status bar, and
-    /// <paramref name="reset"/> puts the UI back first (for example unticks Send to display). Call on the UI thread; the handler
+    /// <paramref name="reset"/> puts the UI back first (for example turns Show edits live off). Call on the UI thread; the handler
     /// runs there too.
     /// </summary>
     private void Observe(Task task, string what, Action? reset = null) => TaskObserver.Observe(task, ex =>
@@ -1237,7 +1237,7 @@ public sealed partial class MainWindow : Window
                 else if (result == KeepResult.Taken)
                 {
                     _send.IsChecked = false;   // runs ToggleSend(false), which sets its own status; ours goes after it
-                    _status.Text = "Another Glance editor is showing its edits on the display now, so live sending stopped here. Tick Send to display to take it back.";
+                    _status.Text = "Another Glance editor is showing its edits on the display now, so live sending stopped here. Turn on Show edits live to take it back.";
                 }
             });
         });
@@ -1268,8 +1268,8 @@ public sealed partial class MainWindow : Window
             _trayProbe.Report(tray);
             bool runner = tray == TrayState.Answering;
             if (generation != _sendGeneration) return;   // Send was ticked again meanwhile: its status wins
-            _status.Text = runner ? "Display off (the tray app is paused). Click Send to display to turn it back on."
-                         : busy ?? (error is { } err ? "Could not turn the display off: " + err : "Display off. Click Send to display to turn it back on.");
+            _status.Text = runner ? "Display off (the tray app is paused). Turn on Show edits live to turn it back on."
+                         : busy ?? (error is { } err ? "Could not turn the display off: " + err : "Display off. Turn on Show edits live to turn it back on.");
         }
         catch (Exception ex) { _status.Text = "Could not turn the display off: " + ex.Message; }
         finally { _offBtn.IsEnabled = true; }
@@ -1335,7 +1335,7 @@ public sealed partial class MainWindow : Window
     [WorkerThread]
     private DisplayPusher OpenPusher() => new(() => _theme, _hub, _openArgs.Brightness) { PinnedPage = _openArgs.Pin };
 
-    /// <summary>Opens the display on <see cref="_displayWork"/>; on failure unticks Send to display and says why.</summary>
+    /// <summary>Opens the display on <see cref="_displayWork"/>; on failure turns Show edits live off and says why.</summary>
     private async Task<bool> StartSendingAsync(int generation)
     {
         var open = OpenArgsNow();
@@ -1349,7 +1349,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Send to display ticked or unticked. Returns at once: the release, the "is the tray app running?" check and the open run
+    /// Show edits live turned on or off. Returns at once: the release, the "is the tray app running?" check and the open run
     /// on <see cref="_displayWork"/> in the order they were asked for, so ticking it again quickly never opens before the
     /// release has finished. A slow open whose toggle is no longer the latest changes no UI (<see cref="_sendGeneration"/>).
     /// </summary>
