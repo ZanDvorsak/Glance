@@ -30,6 +30,16 @@ public class LargePresetTests
     }
 
     [Fact]
+    public void The_drive_summary_shows_drive_C_when_there_is_one()
+    {
+        var r = Get("drive-summary").Build(WithDrives("a", "c", "d"), Options);
+        Assert.Contains(r.Widgets, w => w.Text == "Drive C");
+        Assert.Contains(r.Widgets, w => w.SensorId == "/drive/c/load/0");
+        var other = Get("drive-summary").Build(WithDrives("d", "e"), Options);
+        Assert.Contains(other.Widgets, w => w.SensorId == "/drive/d/load/0");
+    }
+
+    [Fact]
     public void The_Large_category_has_the_eight_large_presets_in_order()
     {
         Assert.Contains("Large", PresetLibrary.Categories);
@@ -234,7 +244,9 @@ public class LargePresetTests
         Assert.Equal(0, Lit(false));
         Assert.True(new Widget().FillArea);   // existing graphs keep their fill
         var t = new Theme(); t.Widgets.Add(new Widget { Kind = WidgetKind.Graph });
-        t.ApplySnapshot(t.ToSnapshot().Replace("\"FillArea\":true,", ""));   // a theme saved before the option existed
+        var old = System.Text.RegularExpressions.Regex.Replace(t.ToSnapshot(), @"""FillArea""\s*:\s*true\s*,?", "");
+        Assert.DoesNotContain("FillArea", old);
+        t.ApplySnapshot(old);   // a theme saved before the option existed
         Assert.True(t.Widgets[0].FillArea);
     }
 
@@ -444,8 +456,7 @@ public class LargeTemplateTests
         Assert.All(strip, w => Assert.Equal("Status strip 1", w.Group));
     }
 
-    [Fact]
-    public void The_sidebar_shows_as_many_drives_as_fit()
+    private static List<SensorInfo> SixDrives()
     {
         var sensors = Fake.Typical().Where(s => !s.Id.StartsWith("/drive/")).ToList();
         foreach (var l in "cdefgh")
@@ -454,10 +465,54 @@ public class LargeTemplateTests
             sensors.Add(new($"/drive/{l}/data/2", "d", "Total", "Data", 900, "GB"));
             sensors.Add(new($"/drive/{l}/load/0", "d", "Utilization", "Load", 11, "%"));
         }
-        var t = Get("sidebar").Build(sensors, Options);
-        var rows = t.Pages[0].Widgets.Count(w => w.Group == "Drives 1" && w.Kind == WidgetKind.Bar);
-        Assert.InRange(rows, 2, 6);
-        var card = t.Pages[0].Widgets.Single(w => w.Group == "Drives 1" && w.Name == "Card");
-        Assert.True(card.Y + card.Height <= t.Height - 16 + 0.5);
+        return sensors;
+    }
+
+    [Fact]
+    public void The_sidebar_shows_three_drives_above_the_taskbar()
+    {
+        var t = Get("sidebar").Build(SixDrives(), Options);
+        Assert.Equal(3, t.Pages[0].Widgets.Count(w => w.Group == "Drives 1" && w.Kind == WidgetKind.Bar));
+        // a desktop-layer widget sits behind the taskbar: nothing may reach into the bottom 48 px plus the margin
+        Assert.All(t.Pages[0].Widgets, w => Assert.True(w.Y + w.Height <= t.Height - 16 - ThemeTemplates.SidebarTaskbar + 0.5, $"{w.Name} reaches the taskbar"));
+    }
+
+    [Theory]
+    [InlineData(392)]   // the narrowest the presets are laid out for: 360 plus the margins
+    [InlineData(420)]
+    [InlineData(480)]
+    public void The_sidebar_builds_at_other_widths_and_keeps_inside_them(int width)
+    {
+        var t = ThemeTemplates.Sidebar(new Composer(SixDrives(), Options), width);
+        Assert.Equal(width, t.Width);
+        Assert.All(t.Pages[0].Widgets.Where(w => w.Name == "Card"), w => Assert.Equal(width - 32, w.Width));
+        using var bmp = Fake.Render(t, new FakeSource(SixDrives()));
+        foreach (var w in t.Pages[0].Widgets)
+        {
+            var b = w.LastBounds.Width > 0 ? w.LastBounds : new SKRect((float)w.X, (float)w.Y, (float)(w.X + w.Width), (float)(w.Y + w.Height));
+            Assert.True(b.Left >= 15.5 && b.Right <= width - 15.5, $"{width}: {w.Name} leaves the sidebar ({b.Left}..{b.Right})");
+        }
+    }
+
+    [Fact]
+    public void Full_HD_puts_three_drives_on_a_row_on_the_card_columns()
+    {
+        var drives = Get("full-hd").Build(SixDrives(), Options).Pages[0].Widgets.Where(w => w.Group == "Drives 1" && w.Kind == WidgetKind.Bar).ToList();
+        Assert.Equal(6, drives.Count);
+        Assert.Equal(2, drives.Select(b => b.Y).Distinct().Count());
+        Assert.Equal(3, drives.Select(b => b.X).Distinct().Count());
+        // each column of drives starts inside the card column above it
+        var cards = Get("full-hd").Build(SixDrives(), Options).Pages[0].Widgets.Where(w => w.Name == "Card" && w.Group != "Drives 1").Select(w => w.X).Distinct().OrderBy(x => x).ToList();
+        var columns = drives.Select(b => b.X).Distinct().OrderBy(x => x).ToList();
+        for (int i = 0; i < 3; i++) Assert.InRange(columns[i] - cards[i], 0, 100);
+    }
+
+    [Fact]
+    public void Each_full_HD_row_has_cards_of_one_height()
+    {
+        var cards = Get("full-hd").Build(Fake.Typical(), Options).Pages[0].Widgets.Where(w => w.Name == "Card" && w.Group != "Drives 1").ToList();
+        var rows = cards.GroupBy(w => w.Y).ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => { Assert.Equal(3, r.Count()); Assert.Single(r.Select(w => w.Height).Distinct()); });
     }
 }

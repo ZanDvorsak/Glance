@@ -108,7 +108,7 @@ public sealed class TemplatesWindow : Window
         // monitor-sized themes get a card two or three columns wide, and a tall one a taller preview, so they are not shown tiny
         int span = PreviewSizing.TemplateSpan(theme.Width, theme.Height);
         var (boxW, boxH) = PreviewSizing.TemplatePreview(theme.Width, theme.Height, CardWidth, Tokens.S3, CardWidth - PreviewWidth, PreviewHeight);
-        var image = new Image { Source = Thumbnail(theme, renderer), MaxWidth = boxW, Height = boxH, Stretch = Stretch.Uniform };
+        var image = new Image { Source = Thumbnail(theme, renderer, boxW, boxH), MaxWidth = boxW, Height = boxH, Stretch = Stretch.Uniform };
         var stage = new Border { Child = image, CornerRadius = new CornerRadius(Tokens.RadiusControl), ClipToBounds = true, Background = Brushes.Black };
         var name = Kit.Text(template.Name, "section");
         var pages = Kit.Text(PreviewSizing.TemplateCaption(theme.Width, theme.Height, theme.Pages.Count), "caption");
@@ -131,11 +131,18 @@ public sealed class TemplatesWindow : Window
         return card;
     }
 
-    private Bitmap Thumbnail(Theme theme, ThemeRenderer renderer)
+    /// <summary>
+    /// The theme drawn at the size of its preview box (times the window's scaling), not at its own size: a 1920 x 1080 theme drawn
+    /// whole and PNG-encoded on every accent click cost about 90 ms on the UI thread.
+    /// </summary>
+    private Bitmap Thumbnail(Theme theme, ThemeRenderer renderer, double boxW, double boxH)
     {
         renderer.SeedGraphHistory(theme.Pages[0], _sensors);
-        using var bmp = new SKBitmap(new SKImageInfo(theme.Width, theme.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        double scale = Math.Min(1, Math.Min(boxW / theme.Width, boxH / theme.Height) * Math.Max(1, RenderScaling));
+        int w = Math.Max(1, (int)Math.Round(theme.Width * scale)), h = Math.Max(1, (int)Math.Round(theme.Height * scale));
+        using var bmp = new SKBitmap(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bmp);
+        canvas.Scale((float)(w / (double)theme.Width), (float)(h / (double)theme.Height));
         for (int i = 0; i < 2; i++) renderer.Render(canvas, theme, _sensors, null, theme.Pages[0]);   // twice: the first pass measures text
         using var img = SKImage.FromBitmap(bmp);
         using var data = img.Encode(SKEncodedImageFormat.Png, 100);

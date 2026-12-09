@@ -106,7 +106,7 @@ public static partial class PresetLibrary
         L("large-memory", "Memory", "Memory and video memory in use, each with a level bar and what is free.", Memory),
         L("large-drives", "Drives", "Every fixed drive, up to six: space used of the total, with a fill bar.", Drives),
         L("large-network", "Network", "Download and upload speed, each with two minutes of history.", Network),
-        L("large-cores", "All cores", "One bar per CPU core, sized to the number of cores.", Cores),
+        L("large-cores", "All cores", "One bar per CPU core, up to 32, sized to the number of cores.", Cores),
         new("large-strip", "Status strip", "Large", "One line for a wide screen: temperatures, loads, memory, drive C, download and the time.",
             (c, _) => Strip(c)),
         L("large-clock", "Big clock", "The time in large figures, with the date underneath.", BigClock),
@@ -130,9 +130,10 @@ public static partial class PresetLibrary
             var load = c.Sensor("SMEMUTI", "Memory utilization");
             return Summary(c, "Memory", load, "%", "0", 80, 95, c.Sensor("SUSEDMEM", "Memory used", " GB"), " GB used", "0.0", 0, 0);
         }),
-        P("drive-summary", "Drive summary", "Overview", "How full the first drive is, the space left, and a fill bar.", c =>
+        P("drive-summary", "Drive summary", "Overview", "How full drive C (or the first drive) is, the space left, and a fill bar.", c =>
         {
-            var letter = DriveLetters(c.Sensors).FirstOrDefault();
+            var letters = DriveLetters(c.Sensors);
+            var letter = letters.Contains("c") ? "c" : letters.FirstOrDefault();   // the system drive when there is one, as the strip does
             var pct = DriveSensor(c, letter, "load/0", "Drive utilization");
             var free = DriveSensor(c, letter, "data/1", "Drive free space");
             return Summary(c, $"Drive {(letter ?? "c").ToUpperInvariant()}", pct, "%", "0", 85, 95, free, " GB free", "0", 0, 0);
@@ -179,7 +180,7 @@ public static partial class PresetLibrary
 
         bool wide = Wide(w);
         double p = Pad(w), head = Head(w), hero = wide ? 100 : 68, row = wide ? 26 : 20;
-        double h = Stretch(wide ? 260 : 200, slot);
+        double h = Stretch(wide ? 260 : 194, slot);
         double heroBase = Instrument.BaselineFor(head + (wide ? 18 : 14), hero);
         double first = Instrument.BaselineFor(p, row), step = (heroBase - first) / 2;
         // the graph starts under the GPU's fourth row in both readouts, so side by side they line up, and fills the rest
@@ -409,8 +410,8 @@ public static partial class PresetLibrary
     {
         // the time and the date are one block, centred in the card; a tall slot gets larger figures instead of empty space
         bool wide = Wide(w);
-        double h = Stretch(wide ? 220 : 120, slot);
-        double size = wide ? (h >= 360 ? 190 : 150) : 80, dateSize = wide ? 24 : 18, gap = wide ? 30 : 16;
+        double h = Stretch(wide ? 220 : 104, slot);
+        double size = wide ? (h >= 360 ? 190 : 150) : 72, dateSize = wide ? 24 : 18, gap = wide ? 30 : 12;
         double block = Instrument.NumberCap * size + gap + Instrument.LabelCap * dateSize;
         double top = Math.Round((h - block) / 2), timeBase = Instrument.BaselineFor(top, size);
         double dateBase = Math.Round(timeBase + gap + Instrument.LabelCap * dateSize);

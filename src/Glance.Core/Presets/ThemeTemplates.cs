@@ -140,18 +140,7 @@ public static class ThemeTemplates
             return t;
         }),
 
-        new("sidebar", "Desktop sidebar", "A tall 420 × 1080 desktop widget for a screen edge: clock, CPU, GPU, memory, network and drives.", c =>
-        {
-            var t = c.NewTheme("Desktop sidebar", Instrument.Background, width: 420, height: 1080);
-            var p = t.Pages[0];
-            const double m = 16, g = 12;
-            var fit = new PresetFit(t.Width - 2 * m);
-            double y = m;
-            foreach (var id in new[] { "large-clock", "large-cpu", "large-gpu", "large-memory", "large-network" })
-                y += c.Add(p, id, m, y, fit).Height + g;
-            c.Add(p, "large-drives", m, y, fit with { Height = t.Height - m - y });   // as many drives as still fit
-            return t;
-        }),
+        new("sidebar", "Desktop sidebar", "A tall 420 × 1080 desktop widget for a screen edge: clock, CPU, GPU, memory, network and drives.", c => Sidebar(c)),
 
         new("status-strip", "Status strip", "A 1600 × 110 strip for under or over a monitor: temperatures, loads, memory, drive, download and the time.", c =>
         {
@@ -160,4 +149,24 @@ public static class ThemeTemplates
             return t;
         }),
     };
+
+    /// <summary>Space left free at the bottom of the sidebar for a taskbar (48 px at 100 % on Windows 11), which covers a desktop-layer widget.</summary>
+    internal const double SidebarTaskbar = 48;
+
+    /// <summary>
+    /// The desktop sidebar at any width from <see cref="PresetLibrary.LargeMinWidth"/> plus its margins: clock, CPU, GPU, memory and
+    /// network stacked, then as many drives as fit above the taskbar space.
+    /// </summary>
+    internal static Theme Sidebar(Composer c, int width = 420, int height = 1080)
+    {
+        var t = c.NewTheme("Desktop sidebar", Instrument.Background, width: width, height: height);
+        var p = t.Pages[0];
+        const double m = 16, g = 10;
+        var fit = new PresetFit(t.Width - 2 * m);
+        double y = m;
+        foreach (var id in new[] { "large-clock", "large-cpu", "large-gpu", "large-memory", "large-network" })
+            y += c.Add(p, id, m, y, fit).Height + g;
+        c.Add(p, "large-drives", m, y, fit with { Height = t.Height - m - SidebarTaskbar - y });   // as many drives as still fit
+        return t;
+    }
 }

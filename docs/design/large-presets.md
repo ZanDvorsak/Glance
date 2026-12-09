@@ -50,7 +50,7 @@ Category **Large** (gallery order), laid out from (0,0) at 560 px wide unless no
 | Network | 560 × 200 | download and upload in MB/s, each with a graph |
 | All cores | 560 × 220 | one vertical bar per `CpuCoreLoads` core; width = 40% of the slot, 3 to 14 px; numbers while a slot is 22 px or more |
 | Status strip | 1600 × 110 | CPU temperature and load, GPU temperature and load, memory %, drive C %, download, date and time |
-| Big clock | 560 × 220 | time (150 px, 190 px from a 360 px slot) and date, centred as one block |
+| Big clock | 560 × 220 | time (150 px, 190 px from a 360 px slot; 72 px narrow) and date, centred as one block |
 
 Category **Overview** gets four **summary** cards (216 × 136) for the 480 × 320 display: CPU and GPU (temperature large, load on the
 heading line), memory (% large, GB used), drive (% large, GB free). The second reading sits on the heading line because two large
@@ -76,7 +76,7 @@ Order in the templates window: the existing six display themes, then **Essential
 |---|---|---|
 | Essentials | 480 × 320 | the four summary cards, 2 × 2, 16 px margins and gutters |
 | Full HD monitor | 1920 × 1080 | three 560 px columns, 80 px margins all round, 40 px gutters; drives across the full width at the bottom (three per row); row 2 cores, memory, network at 240 px; row 1 CPU, GPU and clock take the rest (486 px with up to three drives, 422 px with four to six) |
-| Desktop sidebar | 420 × 1080 | narrow (388 px) clock, CPU, GPU, memory, network, then as many drives as fit; 16 px margins, 12 px gaps |
+| Desktop sidebar | 420 × 1080 | narrow (388 px) clock, CPU, GPU, memory, network, then as many drives as fit; 16 px margins, 10 px gaps, the bottom 48 px left free for a taskbar (a desktop-layer widget sits behind it). `ThemeTemplates.Sidebar` builds it at other widths from 392 px |
 | Status strip | 1600 × 110 | the strip preset alone |
 
 All four use the black background and compose from presets with `Composer.Add`, so each card is one group in the editor.
