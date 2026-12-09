@@ -280,6 +280,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   The tray app opens the display with `TrayDisplayOpener` (Core, tested), never on its UI thread; blocking waits in Core need a timeout
   or a `// sync-wait: <why>` comment (`ConfigureAwaitGuardTests` scans for `.Wait()`, `.Result`, `GetResult()`).
 - Rendering races: the editor mutates the theme while a pusher or the virtual display's pump renders it; renderers catch `InvalidOperationException` and retry next frame.
+  Background readers copy the page list only with `DisplayPusher.StablePages` (never throws; `ToArray` does when the list grows mid-copy, `docs/design/fix-undo-loop-race.md`).
 
 ## Verifying changes
 
