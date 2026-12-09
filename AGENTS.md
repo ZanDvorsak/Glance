@@ -235,6 +235,11 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   virtual display each host a pump.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor.
+  The **Large** category and the summary cards (`LargePresets.cs`, `docs/design/large-presets.md`) use the instrument look of `Instrument`:
+  Bahnschrift numbers placed by baseline, muted labels, thin tracks, graphs without fill (`Widget.FillArea`). Resizable presets take a slot
+  from templates (`PresetFit`: width, optional height; drives show as many as fit). Templates set `Theme.Width`/`Height` (Essentials 480 x 320,
+  Full HD monitor 1920 x 1080, Desktop sidebar 420 x 1080, Status strip 1600 x 110). `PreviewSizing` decides how wide the gallery and
+  templates window show them. `LargePresetTests.Render_the_new_presets_and_themes` writes PNGs when `GLANCE_RENDER_DIR` is set.
 - **`AidaImporter`** reads `.axlcd` (text, one item per line, BGR colour ints) and maps AIDA item codes to sensors. Pages become pages.
 - **`ThemePackage`** reads/writes `.glance` (zip with `theme.json` + `assets/`). Import is defensive on purpose (path traversal, drive letters, size/entry caps, only `theme.json` and `assets/*`). Keep it that way.
 - **Undo/redo** is snapshot based (`Theme.ToSnapshot/ApplySnapshot`), debounced; all pages and widgets are hooked (`HookAll`).
@@ -285,11 +290,11 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 ## Verifying changes
 
 ```powershell
-dotnet test src/Glance.Tests -c Release      # ~1340 tests, about 20 seconds, no hardware or service needed
+dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no hardware or service needed
 ```
 
 - `src/Glance.Tests` (xUnit) covers the hardware-free logic: page rotation, setup diagnoses, `.glance` import safety, undo,
-  theme snapshots and old-file migration, presets and templates (every preset on a typical fake PC and on a PC with no sensors),
+  theme snapshots and old-file migration, presets and templates (every preset and template on a typical fake PC and on a PC with no sensors, in bounds),
   the AIDA64 importer and sensor mapping, pixel-level rendering checks (bars, thresholds, alignment, gauges), colour conversion and the sensor pipe.
   `TestSupport.cs` has `Fake.Typical()` (a realistic LibreHardwareMonitor-style sensor list) and helpers to render a theme to a bitmap.
 - Tests never use the real pipe names (`SensorPipeServer`, `PipeSensorClient`, `DisplayServer`, `RemoteFrameDisplay` and `ControlPipeClient` take a
