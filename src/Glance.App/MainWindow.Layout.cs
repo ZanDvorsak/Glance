@@ -532,7 +532,11 @@ public sealed partial class MainWindow
             _commitTimer.Stop(); CommitNow();      // one undo step per drag or resize
         };
 
+        _preview.PointerExited += (_, _) => _hoverPoint = null;
         KeyDown += OnKeyDown;
+        // Alt may be taken by menu access keys, so listen to handled events too
+        AddHandler(KeyDownEvent, (_, e) => OnAltKey(e, true), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(KeyUpEvent, (_, e) => OnAltKey(e, false), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         _send.IsCheckedChanged += (_, _) => ToggleSend(_send.IsChecked == true);
     }
 

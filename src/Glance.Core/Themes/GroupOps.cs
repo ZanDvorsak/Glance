@@ -30,6 +30,41 @@ public static class GroupOps
         return u;
     }
 
+    /// <summary>What a press on the preview picked: <see cref="Widget"/> is the one to select and drag by;
+    /// <see cref="OnWidget"/> is false when the point was in a group's box but on none of its members.</summary>
+    public readonly record struct PressHit(Widget Widget, bool OnWidget);
+
+    /// <summary>What a press at (<paramref name="x"/>, <paramref name="y"/>) picks on a page (widgets bottom to top).
+    /// A visible widget under the point wins, topmost first. Otherwise the point may lie in a group's box (the same
+    /// <see cref="Union"/> the editor draws around a selected group), in the empty space between members: the selected
+    /// widget's group keeps such a press (its box is the one on screen) and stays the head; otherwise the group with the
+    /// highest visible member wins, and that member is the head. <paramref name="ignoreGroups"/> (Alt in the editor)
+    /// leaves only direct hits. Null when nothing is there.</summary>
+    public static PressHit? HitTest(IReadOnlyList<Widget> page, float x, float y, Widget? selected = null, bool ignoreGroups = false)
+    {
+        for (int i = page.Count - 1; i >= 0; i--)
+        {
+            var w = page[i];
+            if (w.Visible && w.LastBounds.Contains(x, y)) return new PressHit(w, true);
+        }
+        if (ignoreGroups) return null;
+
+        if (selected is { Visible: true } && !string.IsNullOrEmpty(selected.Group) && page.Contains(selected)
+            && GroupBox(page, selected.Group).Contains(x, y))
+            return new PressHit(selected, false);
+
+        var seen = new HashSet<string>();
+        for (int i = page.Count - 1; i >= 0; i--)
+        {
+            var w = page[i];
+            if (!w.Visible || string.IsNullOrEmpty(w.Group) || !seen.Add(w.Group)) continue;
+            if (GroupBox(page, w.Group).Contains(x, y)) return new PressHit(w, false);
+        }
+        return null;
+    }
+
+    private static SKRect GroupBox(IReadOnlyList<Widget> page, string group) => Union(page.Where(w => w.Group == group));
+
     /// <summary>A name for a new group that no widget on the given pages uses yet.</summary>
     public static string NewGroupName(IEnumerable<string> existing)
     {

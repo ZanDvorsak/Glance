@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window
     // drag / resize state
     private bool _dragging;
     private Point _dragOffset;
+    private Point? _hoverPoint;   // the pointer over the preview (theme pixels), so Alt can refresh the cursor without a move
     private List<(Widget w, double x, double y)> _dragMembers = new();
     private GalleryWindow? _gallery;
     private int _presetsAdded;
@@ -942,13 +943,16 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        var hit = _theme.Widgets.Reverse().FirstOrDefault(w => w.Visible && w.LastBounds.Contains((float)p.X, (float)p.Y));
+        // a widget under the pointer, or else the empty space inside a group's box (that picks the whole group);
+        // Alt moves just the one widget under the pointer, so it ignores group boxes
+        bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        var hit = GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt)?.Widget;
         if (hit is null) { SelectWidget(null); return; }
         if (!ReferenceEquals(hit, _selected)) SelectWidget(hit);
         _dragging = true;
         _dragOffset = new Point(p.X - hit.X, p.Y - hit.Y);
         // widgets of the same group (a premade widget) move together; hold Alt to move just this one
-        var moveGroup = !e.KeyModifiers.HasFlag(KeyModifiers.Alt) && !string.IsNullOrEmpty(hit.Group);
+        var moveGroup = !alt && !string.IsNullOrEmpty(hit.Group);
         _dragMembers = (moveGroup ? _theme.Widgets.Where(w => w.Group == hit.Group) : new[] { hit }).Select(w => (w, w.X, w.Y)).ToList();
         e.Pointer.Capture(_preview);
     }
@@ -957,7 +961,7 @@ public sealed partial class MainWindow : Window
     {
         var p = ToTheme(e.GetPosition(_preview));
         if (_handle != Handle.None && _selected is not null) { ResizeTo(p, e.KeyModifiers.HasFlag(KeyModifiers.Shift)); return; }
-        if (!_dragging || _selected is null) { UpdateCursor(p); return; }
+        if (!_dragging || _selected is null) { _hoverPoint = p; UpdateCursor(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt)); return; }
         double nx = Math.Round(p.X - _dragOffset.X), ny = Math.Round(p.Y - _dragOffset.Y);
         var head = _dragMembers.FirstOrDefault(m => ReferenceEquals(m.w, _selected));
         if (head.w is null) { _selected.X = nx; _selected.Y = ny; return; }
@@ -973,7 +977,17 @@ public sealed partial class MainWindow : Window
         foreach (var w in members) { w.X += dx; w.Y += dy; }
     }
 
-    private void UpdateCursor(Point p)
+    /// <summary>Alt pressed or released while the pointer rests over the preview: Alt ignores group boxes, so the cursor
+    /// over a group's empty space changes between move and arrow.</summary>
+    private void OnAltKey(KeyEventArgs e, bool down)
+    {
+        if (e.Key is not (Key.LeftAlt or Key.RightAlt) || _hoverPoint is not { } p || _dragging || _handle != Handle.None) return;
+        UpdateCursor(p, down);
+    }
+
+    /// <summary>Resize cursors over the selection's handles; the move cursor over anything a press would drag
+    /// (a widget, or the empty space inside a group's box); the arrow elsewhere.</summary>
+    private void UpdateCursor(Point p, bool alt)
     {
         Handle h = Handle.None;
         if (_selected is not null)
@@ -981,6 +995,7 @@ public sealed partial class MainWindow : Window
             var (box, free, _) = SelectionBox();
             h = Handles.HitTest(box, free, (float)p.X, (float)p.Y, ThemeRenderer.HandleSize, 3);
         }
+        bool movable = h == Handle.None && GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt) is not null;
         var type = h switch
         {
             Handle.TopLeft => StandardCursorType.TopLeftCorner,
@@ -989,6 +1004,7 @@ public sealed partial class MainWindow : Window
             Handle.BottomLeft => StandardCursorType.BottomLeftCorner,
             Handle.Left or Handle.Right => StandardCursorType.SizeWestEast,
             Handle.Top or Handle.Bottom => StandardCursorType.SizeNorthSouth,
+            _ when movable => StandardCursorType.SizeAll,
             _ => StandardCursorType.Arrow,
         };
         if (!_cursors.TryGetValue(type, out var c)) _cursors[type] = c = new Cursor(type);
