@@ -395,6 +395,43 @@ public class LargeTemplateTests
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(6)]
+    public void The_full_HD_grid_fills_the_screen_inside_an_80_px_margin(int driveCount)
+    {
+        var sensors = Fake.Typical().Where(s => !s.Id.StartsWith("/drive/", StringComparison.Ordinal)).ToList();
+        foreach (var l in "cdefgh".Take(driveCount).Select(ch => ch.ToString()))
+        {
+            sensors.Add(new SensorInfo($"/drive/{l}/load/0", "d", "Utilization", "Load", 11, "%"));
+            sensors.Add(new SensorInfo($"/drive/{l}/data/0", "d", "Used", "Data", 100, "GB"));
+            sensors.Add(new SensorInfo($"/drive/{l}/data/2", "d", "Total", "Data", 900, "GB"));
+        }
+        var cards = Get("full-hd").Build(sensors, Options).Pages[0].Widgets.Where(w => w.Name == "Card").ToList();
+        Assert.Equal(80, cards.Min(w => w.X));
+        Assert.Equal(80, cards.Min(w => w.Y));
+        Assert.Equal(1840, cards.Max(w => w.X + w.Width));
+        Assert.Equal(1000, cards.Max(w => w.Y + w.Height));
+    }
+
+    [Fact]
+    public void The_big_clock_centres_the_time_and_date_as_one_block()
+    {
+        foreach (var h in new double[] { 220, 300, 486 })
+        {
+            var r = PresetLibrary.All.Single(p => p.Id == "large-clock").Build(Fake.Typical(), Options, new PresetFit(560, h));
+            var time = r.Widgets.Single(w => w.Name == "Time");
+            var date = r.Widgets.Single(w => w.Name == "Date");
+            Assert.Equal(TextAlign.Center, time.Align);
+            Assert.Equal(280, time.X);
+            double capTop = time.Y + 0.794 * time.FontSize - 0.71 * time.FontSize;
+            double dateBottom = date.Y + 1.079 * date.FontSize;   // the date's baseline
+            Assert.InRange(capTop - (h - dateBottom), -2, 2);   // as much space above the block as below it
+        }
+    }
+
     [Fact]
     public void The_full_HD_theme_uses_every_large_preset_but_the_strip_and_the_sidebar_stacks_its_own()
     {

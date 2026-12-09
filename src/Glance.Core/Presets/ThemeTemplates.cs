@@ -119,13 +119,14 @@ public static class ThemeTemplates
         {
             var t = c.NewTheme("Full HD monitor", Instrument.Background, width: 1920, height: 1080);
             var p = t.Pages[0];
-            // three 560 px columns, 80 px side margins, 40 px gutters: two rows of cards of one height each, then the drives
-            // across the full width on the same three columns; the whole block is centred vertically
-            const double m = 80, g = 40, col = PresetLibrary.LargeWidth, rowA = 300, rowB = 240;
+            // three 560 px columns with 80 px margins all round and 40 px gutters: the drives across the full width at the bottom,
+            // a row of memory, network and cores above them, and the readouts and clock taking the rest of the height
+            const double m = 80, g = 40, col = PresetLibrary.LargeWidth, rowB = 240;
             double full = t.Width - 2 * m;
             int drives = Math.Clamp(PresetLibrary.DriveLetters(c.Sensors).Count, 1, PresetLibrary.MaxDriveRows);
             double drivesH = PresetLibrary.DrivesHeight((drives + 2) / 3, full);
-            double y = Math.Max(m, Math.Round((t.Height - (rowA + g + rowB + g + drivesH)) / 2));
+            double rowA = t.Height - 2 * m - rowB - drivesH - 2 * g;
+            double y = m;
             double[] x = { m, m + col + g, m + 2 * (col + g) };
             c.Add(p, "large-cpu", x[0], y, new PresetFit(col, rowA));
             c.Add(p, "large-gpu", x[1], y, new PresetFit(col, rowA));
@@ -135,7 +136,7 @@ public static class ThemeTemplates
             c.Add(p, "large-memory", x[1], y, new PresetFit(col, rowB));
             c.Add(p, "large-network", x[2], y, new PresetFit(col, rowB));
             y += rowB + g;
-            c.Add(p, "large-drives", m, y, new PresetFit(full, t.Height - m - y));
+            c.Add(p, "large-drives", m, y, new PresetFit(full, drivesH));
             return t;
         }),
 

@@ -404,13 +404,18 @@ public static partial class PresetLibrary
         return c.Done(w, h, items.ToArray());
     }
 
-    /// <summary>The time in large figures, its capitals level with other cards' headings, and the date on the bottom line.</summary>
+    /// <summary>The time in large figures with the date under it, centred in the card.</summary>
     private static PresetResult BigClock(Ctx c, double w, double? slot)
     {
+        // the time and the date are one block, centred in the card; a tall slot gets larger figures instead of empty space
         bool wide = Wide(w);
-        double p = Pad(w), size = wide ? 150 : 80, h = Stretch(wide ? 220 : 120, slot);
+        double h = Stretch(wide ? 220 : 120, slot);
+        double size = wide ? (h >= 360 ? 190 : 150) : 80, dateSize = wide ? 24 : 18, gap = wide ? 30 : 16;
+        double block = Instrument.NumberCap * size + gap + Instrument.LabelCap * dateSize;
+        double top = Math.Round((h - block) / 2), timeBase = Instrument.BaselineFor(top, size);
+        double dateBase = Math.Round(timeBase + gap + Instrument.LabelCap * dateSize);
         return c.Done(w, h, c.Panel(w, h),
-            Instrument.Time("Time", "HH:mm", p - size * 0.04, Instrument.BaselineFor(p, size), size),
-            Instrument.Date("Date", "dddd, d MMMM", p, h - p, wide ? 24 : 18));
+            Instrument.Time("Time", "HH:mm", w / 2, timeBase, size, TextAlign.Center),
+            Instrument.Date("Date", "dddd, d MMMM", w / 2, dateBase, dateSize, TextAlign.Center));
     }
 }
