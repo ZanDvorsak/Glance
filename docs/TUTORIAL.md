@@ -38,8 +38,13 @@ Choose **File > New theme...** (Ctrl+N) to pick a starter theme. They are wired 
 
 ![New theme](images/02-new-theme.png)
 
-Pick an accent colour and a card style at the top, then **Use this theme** under the one you like. Your current theme is not
-touched until you save over it.
+Pick an accent colour and a card style at the top, then **Use this theme** under the one you like.
+
+- The starter theme replaces what is in the editor at once, without asking, and Undo cannot bring it back.
+  **File > Open...** does the same. Save your changes first. Your saved theme files are not touched.
+- The new theme is not saved yet ("Not saved yet" under its name). The first time you click **Save** (Ctrl+S), Glance asks
+  for a name and a place; it suggests your Glance themes folder. After that, Save writes to the same file.
+- Saving also makes it the theme the tray app shows. The editor does not ask before it closes, so save first.
 
 ## 3. The editor at a glance
 
@@ -83,7 +88,7 @@ Glance follows Windows' light or dark mode and its accent colour. The window nee
 
 ## 5. Choose a sensor
 
-Select a widget that shows a value (Sensor, Bar, Gauge or Graph), then click the **Sensor** button in the inspector.
+Select a widget that shows a value (Sensor, Bar, Gauge or Graph), then click the button next to **Sensor** in the inspector. It reads **Choose sensor...**, or the name of the sensor already chosen.
 The sensor picker opens:
 
 ![Sensor picker](images/05-sensor-picker.png)
@@ -96,7 +101,8 @@ The sensor picker opens:
 ## 6. Add widgets
 
 Click a button under **Add** to put a new widget on the page. **Picture** asks for a file first: a picture, an animated GIF
-or a video (video needs FFmpeg). A video fills the whole screen; move it to the bottom of **Layers** to use it as a background.
+or a video (video needs FFmpeg). A picture keeps its own size (shrunk if it is bigger than the screen); a video fills the
+whole screen. To use one as a background, see [step 7](#7-pages-screen-size-and-background).
 
 **More widgets...** has ready-made cards, gauges, rings and graphs for temperatures, utilization and system info.
 
@@ -107,19 +113,20 @@ sensors and added as a group you can move or restyle.
 
 ## 7. Pages, screen size and background
 
-- **Pages**: the tabs above the stage. **+** adds a page. Double-click or right-click a tab, or use the **...** button,
-  to rename, duplicate or delete the page.
+- **Pages**: the tabs above the stage. **+** adds a page. Double-click a tab to rename it. Right-click a tab, or use the
+  **...** button, to rename, duplicate or delete the page.
 - With two pages or more, **Rotate pages** switches pages by itself, and **This page** sets how many seconds the page is shown.
 - **Size**: click an empty part of the stage to see **Screen** in the inspector. **Preset** has the usual display sizes and
   your own monitors; **Width** and **Height** set any size. Widgets keep their places when the size changes.
+  The USB display is always 480 × 320: a theme of another size is shrunk to fit it, with black bars.
 
 ![Size presets](images/07-size-presets.png)
 
-- **Background**: the **Colour** under **Screen**. For a picture, GIF or video behind everything, add a **Picture** widget
-  and move it to the bottom of **Layers**. The USB display updates only about 2.5 times a second, so video looks choppy
-  there; GIFs and small animations look better.
-- **Save** (Ctrl+S) writes the theme to your Glance folder and makes it the theme the tray app shows.
-  The editor does not ask before it closes, so save first.
+- **Background**: the **Colour** under **Screen**. For a picture, GIF or video behind everything, add a **Picture** widget.
+  For a still picture, set its **X** and **Y** to 0 and its **Width** and **Height** to the screen's under **Position and size**.
+  Then click **Send backward** (the down arrow above **Layers**) until it is at the bottom of the list.
+  The USB display updates only about 2.5 times a second, so video looks choppy there; GIFs and small animations look better.
+- **Save** (Ctrl+S) keeps your changes and makes this the theme the tray app shows (see [step 2](#2-start-from-a-theme)).
 
 ## 8. Show on: where your theme appears
 
@@ -127,7 +134,9 @@ The **Show on** buttons at the top right say where your theme is shown and what 
 Click one for its options.
 
 **USB display**: the small Glance LCD. The switch turns it on or off for Glance. **Brightness** sets the backlight,
-**Keep showing the page you are editing** stops the display rotating pages while you edit, and **Turn the display off** turns it black.
+**Keep showing the page you are editing** stops the display rotating pages while you edit. **Turn the display off** turns it
+black and pauses the tray app, so it stays black after you close the editor. To turn it back on, pick **Resume display** in the
+tray icon's menu, or turn on **Show edits live**.
 
 ![USB display options](images/08-show-on-usb.png)
 
@@ -138,8 +147,8 @@ Click one for its options.
 - **Layer**: **On the desktop, behind other windows**, **Normal window**, or **Always on top of other windows**.
 - **Click-through**: clicks go to the window below the widget. To move the widget while click-through is on, right-click the
   Glance tray icon, choose **Desktop widget > Move widget**, then drag it.
-- The tray icon's **Desktop widget** menu has the same options, plus **Reset position**, which puts the widget back in the
-  middle of the main monitor.
+- The tray icon's **Desktop widget** menu has the same choices, worded a little differently (**Show widget**, **Layer**,
+  **Click-through**), plus **Move widget** and **Reset position**, which puts the widget back in the middle of the main monitor.
 
 **Full screen**: your theme on a whole monitor, or in a window you can size.
 
