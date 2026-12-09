@@ -777,9 +777,7 @@ public sealed class ThemeRenderer : IDisposable
     private void CollectThemePictures(Theme theme, ThemePage page)
     {
         _themePictures.Clear();
-        ThemePage[] pages;
-        try { pages = Display.DisplayPusher.StablePages(theme); } catch { pages = Array.Empty<ThemePage>(); }
-        foreach (var pg in pages.Append(page))
+        foreach (var pg in Display.DisplayPusher.StablePages(theme).Append(page))   // never throws while the editor changes the pages
         {
             try
             {

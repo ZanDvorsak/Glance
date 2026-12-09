@@ -143,24 +143,38 @@ public sealed class DisplayPusher : IDisposable
     }
 
     /// <summary>
-    /// A copy of the theme's pages that the UI thread cannot change while this loop draws a frame. The editor edits the same
-    /// theme object (undo/redo, deleting pages), so the live list can shrink between reading its count and indexing it.
-    /// LIMIT: this protects only this loop. <see cref="Theme"/> itself is not thread-safe: <see cref="Theme.ApplySnapshot"/>
-    /// still shrinks and replaces <c>Pages</c> while other threads may read it, so any other background reader of
-    /// <c>theme.Pages</c> must copy it the same way (or be given an immutable snapshot, which is the proper fix, still to do).
+    /// A copy of the theme's pages that the UI thread cannot change while a background loop draws a frame (this loop, the
+    /// on-screen outputs' <see cref="Outputs.FramePump"/>, and the renderer's picture list). The editor edits the same theme
+    /// object on its own thread (undo/redo, adding, deleting and moving pages), without a lock, so the live list can grow,
+    /// shrink or swap pages at any moment. Never throws for that: see <see cref="StablePages(IList{ThemePage})"/>.
+    /// LIMIT: the pages are the live objects, so a widget list can still change while it is drawn; the renderer's
+    /// <see cref="InvalidOperationException"/> retry covers that. An immutable snapshot for background renderers would remove both.
     /// </summary>
-    internal static ThemePage[] StablePages(Theme theme)
+    internal static ThemePage[] StablePages(Theme theme) => StablePages(theme.Pages);
+
+    /// <summary>
+    /// Copies <paramref name="pages"/> one slot at a time, after reading its count once: slots that are gone by the time they
+    /// are read end the copy, and empty slots are dropped. A page added after the count was read waits for the next frame.
+    /// For a moment the copy may mix pages from before and after an undo; the next frame is consistent again.
+    /// (It used <c>ToArray</c> before, which reads the count, then copies the whole block, and throws
+    /// <see cref="ArgumentException"/> when the list grew in between. Under fast undo/redo four such misses in a row escaped
+    /// three retries as an "unexpected" render error: CI run 48331252544, docs/design/fix-undo-loop-race.md.)
+    /// </summary>
+    internal static ThemePage[] StablePages(IList<ThemePage>? pages)
     {
-        for (int attempt = 0; ; attempt++)
+        if (pages is null) return Array.Empty<ThemePage>();
+        int count = pages.Count;
+        var copy = new List<ThemePage>(count);
+        for (int i = 0; i < count; i++)
         {
-            try
-            {
-                var copy = theme.Pages.ToArray();
-                // a page removed between reading the count and copying leaves an empty slot at the end
-                return Array.IndexOf(copy, null) < 0 ? copy : Array.FindAll(copy, p => p is not null);
-            }
-            catch (ArgumentException) when (attempt < 3) { /* the list grew while copying; try again */ }
+            ThemePage? page;
+            try { page = pages[i]; }
+            // the list shrank after its count was read (List<T> checks the index against its current size and throws
+            // ArgumentOutOfRangeException; IndexOutOfRangeException is for other IList implementations)
+            catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException) { break; }
+            if (page is not null) copy.Add(page);
         }
+        return copy.ToArray();
     }
 
     private void Loop()
