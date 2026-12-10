@@ -1,6 +1,6 @@
 # Glance
 
-A modern, open replacement for AIDA64's LCD customizer, for small USB displays that use the AX206-style protocol
+A modern LCD customizer for small USB displays that use the AX206-style protocol
 (USB ID `1908:0102`, 480×320). Design your own screens with live hardware data, backgrounds, gauges, graphs and pages,
 and keep them on the display, on your desktop as a widget, or full screen on a monitor.
 
