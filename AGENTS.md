@@ -41,7 +41,7 @@ Key files: `Core/Themes/{Theme,ThemePage,Widget,ThemeRenderer,ThemePackage}.cs`,
 
 ## Build, run, package (PowerShell on Windows)
 
-`dotnet` and `git` are installed but may not be on PATH in a fresh shell. Use:
+`global.json` pins the .NET 10 SDK (any 10.0.x feature band). `dotnet` and `git` are installed but may not be on PATH in a fresh shell. Use:
 
 ```powershell
 $env:Path += ";C:\Program Files\dotnet;C:\Program Files\Git\cmd"
