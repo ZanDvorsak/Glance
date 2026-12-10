@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <!-- Per-monitor DPI aware: the desktop widget is sized and placed in physical pixels on every monitor (ApplicationConfiguration.Initialize applies it). -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

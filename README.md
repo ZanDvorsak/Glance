@@ -29,7 +29,7 @@ and keep them on the display, on your desktop as a widget, or full screen on a m
 
 ## Requirements
 
-- Windows 10/11, .NET 8 SDK
+- Windows 10/11, .NET 10 SDK (to build; the installer and the self-contained zip need no .NET on the PC)
 - The display must use the **libusb-win32** driver (install it with [Zadig](https://zadig.akeo.ie/), choose `libusb-win32`)
 - [PawnIO](https://pawnio.eu/) for CPU and motherboard sensors (LibreHardwareMonitor needs it)
 - Optional: FFmpeg for video backgrounds. A per-user install is enough (**Install FFmpeg** in Setup check, or
@@ -67,8 +67,8 @@ About 1300 unit tests cover the logic that does not need the display or an insta
 ## Package and installer
 
 ```powershell
-.\build\publish.ps1                      # dist\Glance and a self-contained zip (~215 MB folder, ~90 MB zip)
-.\build\publish.ps1 -FrameworkDependent  # much smaller; needs the .NET 8 Desktop Runtime on the target PC
+.\build\publish.ps1                      # dist\Glance and a self-contained zip (~175 MB folder, ~70 MB zip)
+.\build\publish.ps1 -FrameworkDependent  # much smaller; needs the .NET 10 Desktop Runtime on the target PC
 .\build\make-installer.ps1               # dist\Glance-Setup-<version>.exe (needs Inno Setup 6)
 ```
 

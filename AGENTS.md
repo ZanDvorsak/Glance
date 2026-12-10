@@ -41,7 +41,7 @@ Key files: `Core/Themes/{Theme,ThemePage,Widget,ThemeRenderer,ThemePackage}.cs`,
 
 ## Build, run, package (PowerShell on Windows)
 
-`dotnet` and `git` are installed but may not be on PATH in a fresh shell. Use:
+`global.json` pins the .NET 10 SDK (any 10.0.x feature band). `dotnet` and `git` are installed but may not be on PATH in a fresh shell. Use:
 
 ```powershell
 $env:Path += ";C:\Program Files\dotnet;C:\Program Files\Git\cmd"
@@ -49,9 +49,9 @@ cd src
 dotnet build Glance.sln -c Release
 ```
 
-- Editor: `src\Glance.App\bin\Release\net8.0\Glance.App.exe`. Tray app: `src\Glance.Runner\bin\Release\net8.0-windows\Glance.Runner.exe`.
+- Editor: `src\Glance.App\bin\Release\net10.0\Glance.App.exe`. Tray app: `src\Glance.Runner\bin\Release\net10.0-windows\Glance.Runner.exe`.
   Without an installed service both drive the display over USB directly, with the basic sensors. Only the installer installs the service.
-- Package: `.\build\publish.ps1` (self-contained, ~215 MB folder in `dist\Glance`, ~90 MB zip; `-FrameworkDependent` is small).
+- Package: `.\build\publish.ps1` (self-contained, ~175 MB folder in `dist\Glance`, ~70 MB zip; `-FrameworkDependent` is small).
   Installer: `.\build\make-installer.ps1` (needs Inno Setup 6). `dist/` is git-ignored.
 - Version lives in `src/Directory.Build.props` only. Versions go 0.1.0, 0.1.1, 0.2.0, 0.3.0, 0.3.1, 0.3.2 (a "2.0.0" was a typo and its release
   was removed); bump the minor version for a release.
@@ -258,7 +258,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 
 ## Conventions and gotchas
 
-- .NET 8, C# with nullable enabled, root namespace `Glance.*`. UI is built in code; the property editor is **reflection based**:
+- .NET 10 (LTS), C# 14 with nullable enabled, root namespace `Glance.*`. UI is built in code; the property editor is **reflection based**:
   `PropertiesPanel` rows refer to `Widget` property names, so keep names and `PropertyChanged` names in sync.
 - **Editor look** (`docs/design/editor-redesign.md`): colours, type and radii are tokens in `App.axaml` (`Glance.*` brushes, dark and light);
   spacing, glyphs and small builders are in `App/Ui/Kit.cs` (`Tokens`, `Glyphs`, `Kit`). Use them instead of hex colours or font sizes in code.

@@ -246,7 +246,7 @@ public class ReviewFixTests
     {
         @"C:\Glance.Runner\bin\x\Glance.Runner.exe",                                // planted by another user
         @"D:\repo\src\Glance.sln",
-        @"D:\repo\src\Glance.Runner\bin\Release\net8.0-windows\Glance.Runner.exe",  // a development build
+        @"D:\repo\src\Glance.Runner\bin\Release\net10.0-windows\Glance.Runner.exe",  // a development build
     };
 
     private static string? Find(string baseDir) => DevPaths.FindSibling(baseDir, "Glance.Runner.exe", "Glance.Runner",
@@ -264,8 +264,8 @@ public class ReviewFixTests
     [Fact]
     public void L9_a_development_build_only_searches_inside_its_repository()
     {
-        Assert.Equal(FakeFiles[2], Find(@"D:\repo\src\Glance.App\bin\Release\net8.0\"));
-        Assert.Null(Find(@"C:\other\Glance.App\bin\Release\net8.0\"));   // a bin folder without a Glance repository above it
+        Assert.Equal(FakeFiles[2], Find(@"D:\repo\src\Glance.App\bin\Release\net10.0\"));
+        Assert.Null(Find(@"C:\other\Glance.App\bin\Release\net10.0\"));   // a bin folder without a Glance repository above it
         Assert.Null(Find(@"D:\repo\src\Glance.App\"));                      // inside a repository, but not a build output
     }
 
@@ -286,6 +286,42 @@ public class ReviewFixTests
         var iss = Iss;
         Assert.Contains("[InstallDelete]", iss);
         Assert.Contains("{app}\\Glance.SensorHost.*", iss);
+    }
+
+    // Files the .NET 10 package still ships right next to the .NET 8 leftovers the installer deletes (review-dotnet10-upgrade.md, 2):
+    // WindowsBase stays, and every language folder keeps its WinForms resources.
+    private static readonly string[] StillShipped =
+    {
+        "WindowsBase.dll", "System.Windows.Forms.dll", "System.Windows.Forms.Primitives.dll", "System.Private.Windows.Core.dll",
+        "Glance.App.exe", "Glance.Runner.exe", "Glance.Service.exe", "Glance.Core.dll", "coreclr.dll", "hostfxr.dll", "libSkiaSharp.dll",
+        "mscordaccore_amd64_amd64_10.0.1626.57010.dll", "mscordaccore.dll", "vcruntime140.dll",
+        @"de\System.Windows.Forms.resources.dll", @"de\System.Windows.Forms.Primitives.resources.dll",
+        @"de\System.Windows.Forms.Design.resources.dll", @"de\Microsoft.VisualBasic.Forms.resources.dll",
+        @"zh-Hant\System.Windows.Forms.resources.dll",
+    };
+
+    [Fact]
+    public void N4_the_dotnet8_leftovers_are_deleted_one_file_at_a_time_and_nothing_still_shipped_matches()
+    {
+        var section = Iss.Split("[InstallDelete]")[1].Split("\n[")[0];
+        var names = section.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith(';'))
+            .Select(l =>
+            {
+                Assert.StartsWith("Type: files; Name: \"{app}\\", l);   // files only: never a folder, never filesandordirs
+                return l["Type: files; Name: \"{app}\\".Length..^1];
+            }).ToList();
+
+        Assert.Contains("PresentationFramework.dll", names);
+        Assert.Contains("wpfgfx_cor3.dll", names);
+        Assert.Contains(@"zh-Hant\WindowsBase.resources.dll", names);
+        Assert.Equal(13 * 13, names.Count(n => n.Contains('\\')));   // 13 WPF resource files in each of 13 language folders
+        foreach (var n in names)
+        {
+            var pattern = "^" + System.Text.RegularExpressions.Regex.Escape(n).Replace(@"\*", "[^\\\\]*") + "$";
+            foreach (var kept in StillShipped)
+                Assert.False(System.Text.RegularExpressions.Regex.IsMatch(kept, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase),
+                    $"[InstallDelete] entry {n} would delete {kept}, which still ships");
+        }
     }
 
     [Fact]

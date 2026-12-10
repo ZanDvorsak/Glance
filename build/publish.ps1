@@ -2,8 +2,8 @@
   Builds a Glance package.
 
   Usage (from anywhere):
-      .\build\publish.ps1                      # self-contained: no .NET needed on the target PC (~200 MB folder, ~90 MB zip)
-      .\build\publish.ps1 -FrameworkDependent  # small (~30 MB), needs the .NET 8 Desktop Runtime installed
+      .\build\publish.ps1                      # self-contained: no .NET needed on the target PC (~175 MB folder, ~70 MB zip)
+      .\build\publish.ps1 -FrameworkDependent  # small (~30 MB), needs the .NET 10 Desktop Runtime installed
       .\build\publish.ps1 -NoZip               # just the folder
 
   The editor, the tray app and the service are published into the SAME folder, so the shared files exist only once.
@@ -27,7 +27,7 @@ $out = Join-Path $dist 'Glance'
 
 $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (-not $dotnet -and (Test-Path 'C:\Program Files\dotnet\dotnet.exe')) { $dotnet = 'C:\Program Files\dotnet\dotnet.exe' }
-if (-not $dotnet) { throw '.NET 8 SDK not found. Install it with: winget install Microsoft.DotNet.SDK.8' }
+if (-not $dotnet) { throw '.NET 10 SDK not found. Install it with: winget install Microsoft.DotNet.SDK.10' }
 
 [xml]$props = Get-Content (Join-Path $src 'Directory.Build.props')
 $version = $props.Project.PropertyGroup.Version
