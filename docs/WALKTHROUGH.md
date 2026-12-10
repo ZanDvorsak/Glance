@@ -54,9 +54,9 @@ The display turned out to accept only whole frames, at about 2.5 frames per seco
 
 | Area | Technology | Why it was chosen |
 |---|---|---|
-| Language and runtime | **C# 12 / .NET 8** | Mature, fast and good for both native interop and UI. `unsafe` code is allowed where pixel loops need it. |
+| Language and runtime | **C# 14 / .NET 10 (LTS)** | Mature, fast and good for both native interop and UI. `unsafe` code is allowed where pixel loops need it. |
 | Editor UI | **Avalonia 12** (Fluent theme, ColorPicker) | Modern cross-platform XAML-family UI. The UI is **built in code**: there is no XAML except `App.axaml`. |
-| Tray app (runner) | **WinForms** (`net8.0-windows`) | Its `NotifyIcon` and `ApplicationContext` are the simplest way to make a tray-only app. |
+| Tray app (runner) | **WinForms** (`net10.0-windows`) | Its `NotifyIcon` and `ApplicationContext` are the simplest way to make a tray-only app. |
 | 2D rendering | **SkiaSharp** | The same renderer draws the editor preview, the real display and the virtual display, and works without a window. |
 | Hardware sensors | **LibreHardwareMonitorLib** + the **PawnIO** driver | Open-source access to CPU, GPU, motherboard, fan and drive sensors. Reading CPU and motherboard data needs admin rights. |
 | USB | **libusb-win32** (`libusb0.dll`) through P/Invoke | The display enumerates as a vendor device. AIDA64 uses libusb-win32 with the same device, and Zadig installs it. |
@@ -910,7 +910,7 @@ The test strategy follows from the architecture: **everything that can be decide
 A useful habit used here is the **mutation check**: after writing a test, break the code on purpose and confirm the test fails. This
 found a real gap: the rule that marks the sensor feed as stale after 5 s had no test.
 
-CI (`.github/workflows/ci.yml`) is short: `windows-latest`, `setup-dotnet 8.0.x`, build, test. Anything involving the physical display,
+CI (`.github/workflows/ci.yml`) is short: `windows-latest`, `setup-dotnet 10.0.x`, build, test. Anything involving the physical display,
 real sensors, drivers or installers cannot run in CI. It was checked by hand, and is reported as unverified when it was not.
 
 ### 4.16 Packaging, signing and releasing
@@ -925,7 +925,7 @@ real sensors, drivers or installers cannot run in CI. It was checked by hand, an
   ```
 
 - **Editor and runner are published into the same folder**, so shared DLLs exist only once and each process can find the other next to itself.
-  The default is self-contained with ReadyToRun (about 215 MB folder, about 90 MB zip, no .NET needed on the target PC).
+  The default is self-contained with ReadyToRun (about 175 MB folder, about 70 MB zip, no .NET needed on the target PC).
 - **The zip step retries**, because antivirus scanners often lock freshly written DLLs for a moment. That is a real-world detail that
   is easy to miss.
 - **Signing** (`-Sign`) uses a self-signed code-signing certificate stored in `CurrentUser\My`, or a real certificate chosen by

@@ -246,7 +246,7 @@ public class ReviewFixTests
     {
         @"C:\Glance.Runner\bin\x\Glance.Runner.exe",                                // planted by another user
         @"D:\repo\src\Glance.sln",
-        @"D:\repo\src\Glance.Runner\bin\Release\net8.0-windows\Glance.Runner.exe",  // a development build
+        @"D:\repo\src\Glance.Runner\bin\Release\net10.0-windows\Glance.Runner.exe",  // a development build
     };
 
     private static string? Find(string baseDir) => DevPaths.FindSibling(baseDir, "Glance.Runner.exe", "Glance.Runner",
@@ -264,8 +264,8 @@ public class ReviewFixTests
     [Fact]
     public void L9_a_development_build_only_searches_inside_its_repository()
     {
-        Assert.Equal(FakeFiles[2], Find(@"D:\repo\src\Glance.App\bin\Release\net8.0\"));
-        Assert.Null(Find(@"C:\other\Glance.App\bin\Release\net8.0\"));   // a bin folder without a Glance repository above it
+        Assert.Equal(FakeFiles[2], Find(@"D:\repo\src\Glance.App\bin\Release\net10.0\"));
+        Assert.Null(Find(@"C:\other\Glance.App\bin\Release\net10.0\"));   // a bin folder without a Glance repository above it
         Assert.Null(Find(@"D:\repo\src\Glance.App\"));                      // inside a repository, but not a build output
     }
 
