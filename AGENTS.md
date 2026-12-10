@@ -313,8 +313,8 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - `main` on `https://github.com/ZanDvorsak/Glance` (HTTPS; Git Credential Manager holds the login).
   Pushing from a non-interactive shell works with the saved login; a first-time sign-in needs the user's own terminal.
 - Small, descriptive commits (what and why). Verify the build before committing; do not commit `dist/`, `bin/`, `obj/`, captures or personal themes.
-- Per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`) merged before 2026-12-08 were
-  removed from the tree; find them with `git log --all -- 'docs/reviews/*' 'docs/walkthroughs/*'`. `review-full-codebase.md` stays (its finding numbers are cited above).
+- Per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`) are written on the change's branch and
+  removed from the tree after it is merged (the repo is public; they are process notes); find them with `git log --all -- 'docs/reviews/*' 'docs/walkthroughs/*'`. `review-full-codebase.md` stays (its finding numbers are cited above).
 
 ## Known gaps / ideas
 

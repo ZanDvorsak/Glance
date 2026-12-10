@@ -90,5 +90,5 @@ folder and find each other there.
 | `assets/` | Application icon |
 | `docs/TUTORIAL.md` | The tutorial, with screenshots in `docs/images/` |
 | `docs/PROTOCOL.md` | The display's USB protocol, reverse-engineered from a capture |
-| `docs/design/`, `docs/reviews/`, `docs/walkthroughs/`, `docs/WALKTHROUGH.md` | Design notes, reviews, per-change walkthroughs and a walkthrough of the code |
+| `docs/design/`, `docs/reviews/`, `docs/WALKTHROUGH.md` | Design notes, the full code review and a walkthrough of the code |
 | `AGENTS.md` | Notes for AI coding agents working on this repo |
