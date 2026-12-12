@@ -92,7 +92,14 @@ public class FfmpegLookupTests
     {
         var f = Finder(elevated: true, new[] { UserCopy }, _ => false);
         bool otherThreadGotIn = false;
-        f.Rejected += _ => otherThreadGotIn = Task.Run(f.Reset).Wait(TimeSpan.FromSeconds(2)); // would deadlock on a UI thread
+        f.Rejected += _ =>   // would deadlock on a UI thread
+        {
+            // its own thread, not Task.Run: on CI the pool had no thread free within 2 s, which said nothing about the lock.
+            // Under the lock, Reset never returns, so a generous wait still tells the two apart.
+            var other = new Thread(f.Reset) { IsBackground = true };
+            other.Start();
+            otherThreadGotIn = other.Join(TestWait.Generous);
+        };
         f.Find();
         Assert.True(otherThreadGotIn, "Reset() on another thread was blocked while Rejected was being raised");
     }

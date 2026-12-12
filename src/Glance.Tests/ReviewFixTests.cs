@@ -336,6 +336,8 @@ public class ReviewFixTests
     public void T1_the_editor_only_talks_to_a_tray_app_of_its_own_user()
     {
         Assert.True(Glance.Core.Control.ControlPipeClient.Options.HasFlag(PipeOptions.CurrentUserOnly));
-        Assert.Contains("Options, System.Security.Principal.TokenImpersonationLevel.Anonymous", Read("src", "Glance.Core", "Control", "ControlPipeClient.cs"));
+        // the pipe may also be asynchronous (fix-ci-flaky-tests: so a reply timeout can cancel the read); Options and Anonymous stay
+        Assert.Matches(@"\bOptions( \| PipeOptions\.Asynchronous)?, System\.Security\.Principal\.TokenImpersonationLevel\.Anonymous",
+            Read("src", "Glance.Core", "Control", "ControlPipeClient.cs"));
     }
 }
