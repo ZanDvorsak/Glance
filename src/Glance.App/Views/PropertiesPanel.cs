@@ -82,7 +82,7 @@ public sealed class PropertiesPanel : ScrollViewer
         {
             _target = w;
             Title(Kit.KindIcon(w.Kind, 18), Kit.KindName(w.Kind), Kit.KindHint(w.Kind));
-            Text("Name", "Name"); Check("Visible", "Visible"); Text("Group", "Group");
+            Text("Name", "Name"); Check("Visible", "Visible"); Check("Locked", "Locked"); Text("Group", "Group");
             switch (w.Kind)
             {
                 case WidgetKind.Text:

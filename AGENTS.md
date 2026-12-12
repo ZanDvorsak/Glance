@@ -236,6 +236,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor;
   a press anywhere in a group's drawn box (`GroupOps.Union`), gaps included, picks the group (`GroupOps.HitTest`, tested; Alt = direct hits only).
+  `Widget.Locked` (editor only, saved only when true) stops drags, resize handles and arrow keys; one locked member holds its group
+  (`LockRules`, `MoveDrag`, tested). Anything new that moves widgets by hand (align, distribute, paste in place) must go through `LockRules` too.
   The **Large** category and the summary cards (`LargePresets.cs`, design note `large-presets`) use the instrument look of `Instrument`:
   Bahnschrift numbers placed by baseline, muted labels, thin tracks, graphs without fill (`Widget.FillArea`). Resizable presets take a slot
   from templates (`PresetFit`: width, optional height; drives show as many as fit). Templates set `Theme.Width`/`Height` (Essentials 480 x 320,

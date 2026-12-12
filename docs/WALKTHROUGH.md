@@ -1074,6 +1074,12 @@ like the rest of the group logic:
 **Group** and **Ungroup** use a multi-select layer list. The new name comes from `GroupOps.NewGroupName`, which fills the first free
 `Group N` across *all* pages, so groups on different pages never merge by accident.
 
+**Locked widgets** (`LockRules.cs`). `Widget.Locked` is an editor-only flag, written to `theme.json` only when true. `LockRules`
+decides what it holds: a drag (`MoveDrag.Start`), the resize handles (`ResizeBlocker`) and arrow keys (`Nudge`) are refused when the set
+they would move holds a locked widget, so one locked member holds its whole group, while Alt still moves an unlocked member alone. The
+renderer draws a lock badge instead of handles on a locked selection, and draws the widget itself exactly as before. Typed values in
+the inspector are not guarded: they are deliberate.
+
 ### 4.14 Sharing themes safely: the `.glance` package
 
 **File:** `src/Glance.Core/Themes/ThemePackage.cs`

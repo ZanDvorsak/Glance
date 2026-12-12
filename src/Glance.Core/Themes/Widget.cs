@@ -82,6 +82,12 @@ public partial class Widget : ObservableObject
     [ObservableProperty] private bool _visible = true;
     /// <summary>Widgets sharing a non-empty group move together in the editor (hold Alt to move just one).</summary>
     [ObservableProperty] private string _group = "";
+    /// <summary>Editor only: a locked widget is not moved or resized by drags, resize handles or arrow keys (see
+    /// <see cref="LockRules"/>); values typed in the properties panel still change it. Written only when true, so a theme
+    /// without locks saves as before; the renderer, the tray app and the service ignore it.</summary>
+    [ObservableProperty]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    private bool _locked;
 
     /// <summary>Bounds computed during the last render, used for hit-testing in the editor.</summary>
     [JsonIgnore] public SKRect LastBounds { get; set; }
