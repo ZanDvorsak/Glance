@@ -1129,6 +1129,7 @@ public sealed partial class MainWindow : Window
                 _sizeText.Text = $"{_theme.Width} × {_theme.Height} px, shown at {_scale * 100:0}%";
             }
             _renderer.Render(_canvas!, _theme, _hub, _selected);
+            _props.RefreshPosition();   // a group's X, Y, Width and Height follow where its widgets were just drawn
             SetStageBackdrop(Backgrounds.IsSeeThrough(Backgrounds.Of(_theme, _theme.ActivePage)));
             using var fb = _wb!.Lock();
             var src = (byte*)_bmp.GetPixels();
