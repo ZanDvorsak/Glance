@@ -73,6 +73,7 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
                         _sequence = feed.Seq;
                         _lastUpdateMs = _now() - feed.AgeMs;   // when the service read it, not when it was re-sent
                     }
+                    Interlocked.Increment(ref _linesReceived);
                 }
             }
             catch (OperationCanceledException) { return; }
@@ -101,7 +102,10 @@ public sealed class PipeSensorClient : ISensorSource, IDisposable
     /// <summary>The number of the last snapshot received (it grows by one with each new snapshot the service publishes).</summary>
     public long Sequence { get { lock (_lock) return _sequence; } }
 
-    private int _attemptsEnded;
+    private int _attemptsEnded, _linesReceived;
+
+    /// <summary>Tests: how many feed lines have arrived, re-sends of an old snapshot included.</summary>
+    internal int LinesReceived => Volatile.Read(ref _linesReceived);
 
     /// <summary>Tests: how many connection attempts have ended (refused, failed or closed), each followed by dropping the snapshot.</summary>
     internal int AttemptsEnded => Volatile.Read(ref _attemptsEnded);

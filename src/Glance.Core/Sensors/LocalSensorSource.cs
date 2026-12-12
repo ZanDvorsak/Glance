@@ -15,7 +15,7 @@ public sealed class LocalSensorSource : ISensorSource, IDisposable
     private readonly Action<string>? _log;
     private readonly LogLimiter _limiter = new(TimeSpan.FromMinutes(1));
     private readonly CancellationTokenSource _cts = new();
-    private readonly Task _loop;
+    private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile IReadOnlyList<SensorInfo> _merged = Array.Empty<SensorInfo>();
     private List<SensorInfo> _drives = new();
     private long _drivesAt;
@@ -41,16 +41,18 @@ public sealed class LocalSensorSource : ISensorSource, IDisposable
         try { _service.Update(); }
         catch (Exception ex) { Log("first", "Sensors: the first update failed: " + ex.Message); }   // the loop tries again every second
         Merge();
-        _loop = Task.Run(Loop);
+        // its own thread, not the pool: a LibreHardwareMonitor update blocks (and can hang, review L3), and the service's pipes
+        // need the pool's threads (fix-ci-flaky-tests)
+        new Thread(Loop) { IsBackground = true, Name = "Glance sensor loop" }.Start();
     }
 
-    private async Task Loop()
+    private void Loop()
     {
         try
         {
             while (!_cts.IsCancellationRequested)
             {
-                try { await Task.Delay(1000, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                if (_cts.Token.WaitHandle.WaitOne(1000)) return;   // disposed; a wait on the token needs no pool thread or timer
                 bool fresh = false;
                 try { _service.Update(); fresh = true; }
                 catch (Exception ex) { Log("update", "Sensors: update failed: " + ex.Message); }
@@ -62,7 +64,13 @@ public sealed class LocalSensorSource : ISensorSource, IDisposable
                 }
             }
         }
-        finally { _service.Dispose(); }   // the loop owns LibreHardwareMonitor: it is closed only once no update can run
+        catch (Exception ex) { Log("loop", "Sensors: the update loop failed: " + ex.Message); }   // a thread's exception would end the service
+        finally
+        {
+            try { _service.Dispose(); }   // the loop owns LibreHardwareMonitor: it is closed only once no update can run
+            catch (Exception ex) { Log("close", "Sensors: closing failed: " + ex.Message); }
+            _stopped.TrySetResult();
+        }
     }
 
     private void Merge()
@@ -89,7 +97,7 @@ public sealed class LocalSensorSource : ISensorSource, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
         bool ended = false;
-        try { ended = _loop.Wait(StopWait); } catch { /* the loop never throws; best effort */ }
+        try { ended = _stopped.Task.Wait(StopWait); } catch { /* the loop never throws; best effort */ }
         // if the loop is still inside an update after that, mark it closed without waiting again: the update closes when it ends
         if (!ended) _service.Dispose(TimeSpan.Zero);
     }

@@ -88,11 +88,12 @@ public class SensorFeedReviewTests
     public async Task L3_the_service_sensors_stop_within_about_a_second_when_an_update_hangs()
     {
         var release = new ManualResetEventSlim(false);
+        var blocked = new ManualResetEventSlim(false);
         var hw = Device("cpu", "/cpu", 1f);
-        hw.OnUpdate = () => { if (hw.Updates > 1) release.Wait(15000); };   // the second update hangs (a stuck driver call)
+        hw.OnUpdate = () => { if (hw.Updates > 1) { blocked.Set(); release.Wait(TestWait.Generous); } };   // the second update hangs (a stuck driver call)
         bool closedDuring = false; int closes = 0;
         var source = new LocalSensorSource(new SensorService(() => new[] { hw }, () => { if (hw.Inside) closedDuring = true; Interlocked.Increment(ref closes); }), NoDrives);
-        Assert.True(await Eventually(() => hw.Inside, 4000), "the loop never started its second update");
+        Assert.True(blocked.Wait(TestWait.Generous), "the loop never started its second update");
 
         var sw = Stopwatch.StartNew();
         source.Dispose();   // ServiceRuntime.Stop, after the blank
@@ -100,7 +101,7 @@ public class SensorFeedReviewTests
         release.Set();
 
         Assert.True(sw.ElapsedMilliseconds < 1500, $"Dispose took {sw.ElapsedMilliseconds} ms of the service's stop budget");
-        Assert.True(await Eventually(() => Volatile.Read(ref closes) == 1, 4000), "the sensors were never closed");
+        Assert.True(await TestWait.Until(() => Volatile.Read(ref closes) == 1), "the sensors were never closed");
         Assert.False(closedDuring, "closed while the update was still running");
     }
 
@@ -173,13 +174,15 @@ public class SensorFeedReviewTests
     public async Task Nit_disposing_the_hub_never_waits_for_its_local_sensors()
     {
         var release = new ManualResetEventSlim(false);
+        var blocked = new ManualResetEventSlim(false);
         var hw = Device("cpu", "/cpu", 1f);
-        hw.OnUpdate = () => release.Wait(15000);   // a slow local update while the user closes the editor
+        hw.OnUpdate = () => { blocked.Set(); release.Wait(TestWait.Generous); };   // a slow local update while the user closes the editor
         bool closedDuring = false; int closes = 0;
         var pipe = new PipeSensorClient(PipeName(), trustedOwners: TestPipes.Own);   // no service
         var hub = new SensorHub(pipe, () => new SensorService(() => new[] { hw }, () => { if (hw.Inside) closedDuring = true; Interlocked.Increment(ref closes); }),
             NoDrives, TimeSpan.FromMilliseconds(50));
-        Assert.True(await Eventually(() => hw.Inside, 4000), "the hub never started reading its local sensors");
+        // a signal, not a poll of hw.Inside: on CI the poll first ran after 48 s, when the fake's 15 s wait had ended (fix-ci-flaky-tests)
+        Assert.True(blocked.Wait(TestWait.Generous), "the hub never started reading its local sensors");
 
         var sw = Stopwatch.StartNew();
         hub.Dispose();   // on the editor's or the tray app's UI thread
@@ -187,7 +190,41 @@ public class SensorFeedReviewTests
         release.Set();
 
         Assert.True(sw.ElapsedMilliseconds < 150, $"Dispose blocked the UI thread for {sw.ElapsedMilliseconds} ms");
-        Assert.True(await Eventually(() => Volatile.Read(ref closes) == 1, 4000), "the local sensors were never closed");
+        Assert.True(await TestWait.Until(() => Volatile.Read(ref closes) == 1), "the local sensors were never closed");
         Assert.False(closedDuring, "closed while the update was still running");
+    }
+
+    // ---- CI: blocking sensor work never holds a thread-pool thread (fix-ci-flaky-tests) -----------------------------------
+    // LibreHardwareMonitor's open and update block, for seconds when a driver is slow. On the pool they took a thread the
+    // process's pipes and timers need; on GitHub's 2-core runner the pool starts with 2 threads, and the hub's loop itself then
+    // waited for a thread (it never started within 4 s). Each loop has its own thread now.
+
+    [Fact]
+    public void CI_the_hub_opens_and_reads_its_local_sensors_off_the_thread_pool()
+    {
+        bool? openedOnPool = null, readOnPool = null;
+        using var read = new ManualResetEventSlim(false);
+        var hw = Device("cpu", "/cpu", 1f);
+        hw.OnUpdate = () => { readOnPool ??= Thread.CurrentThread.IsThreadPoolThread; read.Set(); };
+        var pipe = new PipeSensorClient(PipeName(), trustedOwners: TestPipes.Own);   // no service
+        using var hub = new SensorHub(pipe, () => { openedOnPool = Thread.CurrentThread.IsThreadPoolThread; return new SensorService(() => new[] { hw }); },
+            NoDrives, TimeSpan.Zero);
+
+        Assert.True(read.Wait(TestWait.Generous), "the hub never read its local sensors");
+        Assert.False(openedOnPool, "the local sensors were opened on a thread-pool thread");
+        Assert.False(readOnPool, "the local sensors were read on a thread-pool thread");
+    }
+
+    [Fact]
+    public void CI_the_service_reads_its_sensors_off_the_thread_pool()
+    {
+        bool? loopOnPool = null;
+        using var second = new ManualResetEventSlim(false);
+        var hw = Device("cpu", "/cpu", 1f);
+        hw.OnUpdate = () => { if (hw.Updates == 2) { loopOnPool = Thread.CurrentThread.IsThreadPoolThread; second.Set(); } };   // the first runs in the constructor
+        using var source = new LocalSensorSource(new SensorService(() => new[] { hw }), NoDrives);
+
+        Assert.True(second.Wait(TestWait.Generous), "the loop never ran its first update");
+        Assert.False(loopOnPool, "the sensor loop updated on a thread-pool thread");
     }
 }

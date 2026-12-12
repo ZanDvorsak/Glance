@@ -31,20 +31,27 @@ public static class ControlPipeClient
     internal static string? Send(string pipeName, ControlCommand command, int connectTimeoutMs, int replyTimeoutMs) =>
         Send(pipeName, command.Encode(), connectTimeoutMs, replyTimeoutMs);
 
+    /// <summary>A last-resort bound on top of the reply timeout, in case cancelling the read does not complete.</summary>
+    private const int CancelGraceMs = 1000;
+
     private static string? Send(string pipeName, string line, int connectTimeoutMs, int replyTimeoutMs)
     {
         try
         {
             // CurrentUserOnly: .NET checks that this user owns the server end, so another account that took the name gets nothing.
             // Anonymous: whoever serves the pipe can never act as this user (ImpersonateNamedPipeClient).
-            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, Options, System.Security.Principal.TokenImpersonationLevel.Anonymous);
+            // Asynchronous, and the read gets a token: only then does the reply timeout end the read. With a synchronous pipe the read
+            // kept blocking a pool thread after Send gave up, and kept the connection (one of the tray's four) open until the tray answered.
+            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, Options | PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Anonymous);
             pipe.Connect(connectTimeoutMs);
             // No StreamWriter, and the reader leaves the pipe open: disposing a StreamWriter flushes the pipe, which throws once
             // the pipe is closed (by the reader) or broken (by the runner), and the catch below then turned every reply into null.
             pipe.Write(new UTF8Encoding(false).GetBytes(line + "\n"));
             using var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, leaveOpen: true);
-            var task = reader.ReadLineAsync();
-            return task.Wait(replyTimeoutMs) ? task.Result : null;   // sync-wait: Result only after the bounded Wait; the BCL read never needs the caller
+            using var giveUp = new CancellationTokenSource(replyTimeoutMs);
+            var task = reader.ReadLineAsync(giveUp.Token).AsTask();
+            task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);   // observed when given up on
+            return task.Wait(replyTimeoutMs + CancelGraceMs) ? task.Result : null;   // sync-wait: Result only after the bounded Wait; the BCL read never needs the caller
         }
         catch { return null; }
     }

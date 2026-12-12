@@ -395,13 +395,17 @@ public class SensorPipeTests
         // the connection stays open but no new snapshots arrive (a hung runner): old values must not look live
         var name = "glance-test-" + Guid.NewGuid().ToString("N");
         using var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.Out);
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(800), trustedOwners: TestPipes.Own);
-        await server.WaitForConnectionAsync(new CancellationTokenSource(6000).Token);
+        // the age runs on a clock the test moves: on the real clock the line was live for only 0.8 s, which a test waiting for
+        // a thread could miss (fix-ci-flaky-tests)
+        var clock = new ManualClock();
+        using var client = new PipeSensorClient(name, TimeSpan.FromMilliseconds(800), TestPipes.Own, clock.Now);
+        await server.WaitForConnectionAsync(new CancellationTokenSource(TestWait.Generous).Token);
         using var writer = new StreamWriter(server) { AutoFlush = true };
         await writer.WriteLineAsync("[{\"Id\":\"/a\",\"Hardware\":\"hw\",\"Name\":\"A\",\"Type\":\"Load\",\"Value\":1,\"Unit\":\"%\"}]");
 
-        Assert.True(await WaitFor(() => client.HasData, 4000), "the first snapshot never arrived");
-        Assert.True(await WaitFor(() => !client.HasData, 4000), "values kept looking live although nothing new arrived");
+        Assert.True(await WaitFor(() => client.HasData, TestWait.GenerousMs), "the first snapshot never arrived");
+        clock.Advance(1000);   // longer than the stale time, and nothing new arrives
+        Assert.False(client.HasData, "values kept looking live although nothing new arrived");
         Assert.True(server.IsConnected, "the test is only meaningful while the connection is still open");
     }
 

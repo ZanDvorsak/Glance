@@ -16,7 +16,28 @@ internal static class TestTiming
 #pragma warning disable CA2255 // a module initializer is the simplest way to set this before any test runs
     [ModuleInitializer]
 #pragma warning restore CA2255
-    internal static void Init() => AtomicFile.RetryBudget = Budget;
+    internal static void Init()
+    {
+        AtomicFile.RetryBudget = Budget;
+        RaiseThreadPoolFloor();
+    }
+
+    /// <summary>The fewest pool threads the test process starts without waiting (the pool's own floor is the core count).</summary>
+    public const int ThreadPoolFloor = 32;
+
+    /// <summary>
+    /// The test process runs dozens of test classes at once, and many of them block a pool thread on purpose: a display transfer
+    /// that hangs, a tray that never answers, an open that takes seconds (the code under test puts that work on the pool, which is
+    /// right for one app but not for fifty tests at once). The pool starts with one thread per core and adds about two a second
+    /// after that, so on GitHub's 2-core runner work queued by an unrelated test waited for seconds, and a test that allowed 2 or
+    /// 4 s for something to start failed (fix-ci-flaky-tests). Starting threads at once up to this floor removes that wait; it
+    /// changes no timeout and nothing a test asserts.
+    /// </summary>
+    private static void RaiseThreadPoolFloor()
+    {
+        ThreadPool.GetMinThreads(out var workers, out var io);
+        if (workers < ThreadPoolFloor) ThreadPool.SetMinThreads(ThreadPoolFloor, io);
+    }
 }
 
 /// <summary>

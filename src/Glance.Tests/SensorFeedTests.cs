@@ -72,7 +72,8 @@ public class SensorFeedTests
     public async Task M8_publishing_a_NaN_never_throws_and_the_client_gets_no_value_for_it()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        var clock = new ManualClock();   // never moves: the snapshot stays live however long the test waits for a thread (fix-ci-flaky-tests)
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         var ex = Record.Exception(() => server.Publish(new[]
         {
@@ -82,8 +83,8 @@ public class SensorFeedTests
         }));
         Assert.Null(ex);   // before: System.ArgumentException (.NET number values must be finite)
 
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(3), trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => client.HasData, 6000), "the snapshot with a NaN in it never arrived");
+        using var client = new PipeSensorClient(name, TimeSpan.FromSeconds(3), TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => client.HasData, TestWait.GenerousMs), "the snapshot with a NaN in it never arrived");
         var byId = client.Snapshot.ToDictionary(s => s.Id, s => s.Value);
         Assert.Null(byId["/nan"]);
         Assert.Null(byId["/inf"]);
@@ -94,18 +95,19 @@ public class SensorFeedTests
     public async Task M8_one_sensor_that_stays_NaN_does_not_freeze_the_others()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        var clock = new ManualClock();   // never moves (see above)
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1f, "%"), new SensorInfo("/b", "hw", "B", "Load", 1f, "%") });
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromSeconds(3), trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => client.HasData, 6000), "the first snapshot never arrived");
+        using var client = new PipeSensorClient(name, TimeSpan.FromSeconds(3), TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => client.HasData, TestWait.GenerousMs), "the first snapshot never arrived");
 
         for (int i = 2; i <= 3; i++)   // the service's update loop: /a has no reading any more, /b keeps changing
         {
             try { server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", float.NaN, "%"), new SensorInfo("/b", "hw", "B", "Load", i, "%") }); }
             catch { /* before: LocalSensorSource's loop swallowed this, so nothing new was ever published */ }
         }
-        Assert.True(await Eventually(() => client.Snapshot.Any(s => s.Id == "/b" && s.Value == 3f), 4000), "every sensor froze because one was NaN");
+        Assert.True(await Eventually(() => client.Snapshot.Any(s => s.Id == "/b" && s.Value == 3f), TestWait.GenerousMs), "every sensor froze because one was NaN");
     }
 
     // ---- a stalled sensor loop behind a connected pipe ---------------------------------------------------------------
@@ -114,13 +116,19 @@ public class SensorFeedTests
     public async Task M8_a_feed_that_stops_changing_is_stale_while_the_pipe_stays_connected()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        // ages run on a clock the test moves: on the real clock the snapshot was live for only 1.5 s, and a test waiting for a
+        // thread longer than that missed it (fix-ci-flaky-tests)
+        var clock = new ManualClock();
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1f, "%") });   // then the sensor loop hangs: nothing new
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(1500), trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => client.HasData, 6000), "the first snapshot never arrived");
+        using var client = new PipeSensorClient(name, TimeSpan.FromMilliseconds(1500), TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => client.HasData, TestWait.GenerousMs), "the first snapshot never arrived");
 
-        await Task.Delay(3500);   // more than twice the stale time; the server keeps re-sending the old snapshot every second
+        clock.Advance(3500);   // more than twice the stale time
+        int lines = client.LinesReceived;
+        // the server keeps re-sending the old snapshot every second (real time): wait for one, which must not count as new
+        Assert.True(await TestWait.Until(() => client.LinesReceived > lines), "no re-send arrived, so the test proves nothing");
         Assert.NotEmpty(client.Snapshot);   // still connected: the snapshot is only dropped when the connection goes
         Assert.False(client.HasData, "the old snapshot kept looking live although the sensors stopped");
     }
@@ -129,14 +137,15 @@ public class SensorFeedTests
     public async Task M8_a_client_that_connects_after_the_feed_stalled_never_sees_it_as_live()
     {
         var name = PipeName();
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me));
+        var clock = new ManualClock();   // the feed ages only when the test says so (fix-ci-flaky-tests)
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromSeconds(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1f, "%") });
-        await Task.Delay(2500);   // the sensor loop has been silent for longer than the client's stale time
+        clock.Advance(2500);   // the sensor loop has been silent for longer than the client's stale time
 
-        using var client = new PipeSensorClient(name, staleAfter: TimeSpan.FromMilliseconds(1500), trustedOwners: TestPipes.Own);
+        using var client = new PipeSensorClient(name, TimeSpan.FromMilliseconds(1500), TestPipes.Own, clock.Now);
         bool everLive = false;
-        Assert.True(await Eventually(() => { everLive |= client.HasData; return client.Snapshot.Count > 0; }, 6000), "nothing arrived");
+        Assert.True(await Eventually(() => { everLive |= client.HasData; return client.Snapshot.Count > 0; }, TestWait.GenerousMs), "nothing arrived");
         var until = Environment.TickCount64 + 1500;
         while (Environment.TickCount64 < until) { everLive |= client.HasData; await Task.Delay(25); }
         Assert.False(everLive, "a new client took an old snapshot for live values");
@@ -170,11 +179,12 @@ public class SensorFeedTests
     {
         var name = PipeName();
         // the re-send waits a minute here, so a snapshot that arrives within a few seconds was sent at once (robust under load)
-        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromMinutes(1));
+        var clock = new ManualClock();   // never moves: the snapshot cannot go stale while the test waits (fix-ci-flaky-tests)
+        using var server = new SensorPipeServer(name, ServicePipeSecurity.Build(Me), null, TimeSpan.FromMinutes(1), clock.Now);
         server.Start();
         server.Publish(new[] { new SensorInfo("/a", "hw", "A", "Load", 1f, "%") });
-        using var client = new PipeSensorClient(name, trustedOwners: TestPipes.Own);
-        Assert.True(await Eventually(() => client.HasData, 6000), "the first snapshot never arrived");
+        using var client = new PipeSensorClient(name, null, TestPipes.Own, clock.Now);
+        Assert.True(await Eventually(() => client.HasData, TestWait.GenerousMs), "the first snapshot never arrived");
         Assert.Equal(1, client.Sequence);
         await Task.Delay(300);   // the server is now waiting for its re-send
 
@@ -314,25 +324,32 @@ public class SensorFeedTests
 
     // ---- shutdown order: cancel, wait for the loop, then close ----------------------------------------------------------
 
-    /// <summary>A device whose second and later updates block until <c>release</c> is set; closing records whether an update was running.</summary>
-    private static (FakeHw Hw, ManualResetEventSlim Release, Func<bool> ClosedDuringUpdate, Func<int> Closes, Action Close) Blocking()
+    /// <summary>
+    /// A device whose second and later updates block until <c>release</c> is set; <c>Blocked</c> is set once an update is waiting
+    /// there (a signal, not a poll of <c>Inside</c>, which a busy machine could miss); closing records whether an update was running.
+    /// </summary>
+    private static (FakeHw Hw, ManualResetEventSlim Release, ManualResetEventSlim Blocked, Func<bool> ClosedDuringUpdate, Func<int> Closes, Action Close) Blocking()
     {
         var release = new ManualResetEventSlim(false);
+        var blocked = new ManualResetEventSlim(false);
         var hw = Device("cpu", ("/cpu", 1f));
-        hw.OnUpdate = () => { if (hw.Updates > 1) release.Wait(10000); };
+        hw.OnUpdate = () => { if (hw.Updates > 1) Block(blocked, release); };
         bool during = false; int closes = 0;
         void Close() { if (hw.Inside) during = true; Interlocked.Increment(ref closes); }
-        return (hw, release, () => during, () => closes, Close);
+        return (hw, release, blocked, () => during, () => closes, Close);
     }
+
+    /// <summary>A slow update: says it is inside, then waits for the test (bounded, so a failed test does not leave it waiting for ever).</summary>
+    private static void Block(ManualResetEventSlim blocked, ManualResetEventSlim release) { blocked.Set(); release.Wait(TestWait.Generous); }
 
     [Fact]
     public async Task Nit_the_sensor_service_itself_never_closes_during_an_update()
     {
-        var (hw, release, closedDuringUpdate, closes, close) = Blocking();
-        hw.OnUpdate = () => release.Wait(10000);
+        var (hw, release, blocked, closedDuringUpdate, closes, close) = Blocking();
+        hw.OnUpdate = () => Block(blocked, release);
         var service = new SensorService(() => new[] { hw }, close);
         var update = Task.Run(service.Update);
-        Assert.True(await Eventually(() => hw.Inside, 4000), "the update never started");
+        Assert.True(blocked.Wait(TestWait.Generous), "the update never started");
 
         Assert.False(service.Dispose(TimeSpan.FromMilliseconds(200)));   // busy: not closed now...
         Assert.Equal(0, closes());
@@ -350,15 +367,15 @@ public class SensorFeedTests
     [Fact]
     public async Task Nit_the_local_source_never_closes_the_sensors_while_its_loop_is_updating()
     {
-        var (hw, release, closedDuringUpdate, closes, close) = Blocking();
+        var (hw, release, blocked, closedDuringUpdate, closes, close) = Blocking();
         var source = new LocalSensorSource(new SensorService(() => new[] { hw }, close), NoDrives);
-        Assert.True(await Eventually(() => hw.Inside, 4000), "the loop never started its second update");
+        Assert.True(blocked.Wait(TestWait.Generous), "the loop never started its second update");
 
         var dispose = Task.Run(source.Dispose);
         await Task.Delay(400);
         release.Set();
         await dispose.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(await Eventually(() => closes() > 0, 4000), "the sensors were never closed");
+        Assert.True(await TestWait.Until(() => closes() > 0), "the sensors were never closed");
         Assert.False(closedDuringUpdate(), "LibreHardwareMonitor was closed while the loop was inside Update()");
         Assert.Equal(1, closes());
     }
@@ -366,17 +383,17 @@ public class SensorFeedTests
     [Fact]
     public async Task Nit_the_hub_never_closes_its_local_sensors_while_its_loop_is_updating()
     {
-        var (hw, release, closedDuringUpdate, closes, close) = Blocking();
-        hw.OnUpdate = () => release.Wait(10000);   // the hub's first update already blocks
+        var (hw, release, blocked, closedDuringUpdate, closes, close) = Blocking();
+        hw.OnUpdate = () => Block(blocked, release);   // the hub's first update already blocks
         var pipe = new PipeSensorClient(PipeName(), trustedOwners: TestPipes.Own);   // nobody serves it: local sensors
         var hub = new SensorHub(pipe, () => new SensorService(() => new[] { hw }, close), NoDrives, TimeSpan.FromMilliseconds(50));
-        Assert.True(await Eventually(() => hw.Inside, 4000), "the hub never started reading its local sensors");
+        Assert.True(blocked.Wait(TestWait.Generous), "the hub never started reading its local sensors");
 
         var dispose = Task.Run(hub.Dispose);
         await Task.Delay(400);
         release.Set();
         await dispose.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(await Eventually(() => closes() > 0, 4000), "the local sensors were never closed");
+        Assert.True(await TestWait.Until(() => closes() > 0), "the local sensors were never closed");
         Assert.False(closedDuringUpdate(), "LibreHardwareMonitor was closed while the hub's loop was inside Update()");
     }
 
@@ -390,16 +407,16 @@ public class SensorFeedTests
         var hub = new SensorHub(pipe, () =>
         {
             opening.Set();
-            release.Wait(10000);   // LibreHardwareMonitor takes seconds to open
+            release.Wait(TestWait.Generous);   // LibreHardwareMonitor takes seconds to open
             return new SensorService(() => new[] { Device("cpu", ("/cpu", 1f)) }, () => Interlocked.Increment(ref closes));
         }, NoDrives, TimeSpan.FromMilliseconds(50));
-        Assert.True(opening.Wait(4000), "the hub never opened its local sensors");
+        Assert.True(opening.Wait(TestWait.Generous), "the hub never opened its local sensors");
 
         var dispose = Task.Run(hub.Dispose);
         await Task.Delay(200);
         release.Set();
         await dispose.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(await Eventually(() => closes > 0, 4000), "sensors opened during Dispose were never closed (the driver stays open)");
+        Assert.True(await TestWait.Until(() => closes > 0), "sensors opened during Dispose were never closed (the driver stays open)");
     }
 
     [Fact]

@@ -19,8 +19,8 @@ public sealed class SensorHub : ISensorSource, IDisposable
     private readonly Func<SensorService> _openLocal;
     private readonly Func<List<SensorInfo>> _readDrives;
     private readonly TimeSpan _firstWait;
-    private readonly Func<TimeSpan, CancellationToken, Task> _checkDelay;
-    private readonly Task _localLoop;
+    private readonly Func<TimeSpan, CancellationToken, Task>? _checkDelay;
+    private readonly TaskCompletionSource _localStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
 
     /// <param name="pipe">Tests pass their own client; the default reads <see cref="PipeSensorClient.PipeName"/> from the service.</param>
@@ -28,8 +28,8 @@ public sealed class SensorHub : ISensorSource, IDisposable
 
     /// <summary>Tests: fake local sensors and drives (no real sensor is read), and a shorter wait for the service's feed.</summary>
     /// <param name="checkDelay">
-    /// Tests: how the local loop waits before its first check and between checks (default <see cref="Task.Delay(TimeSpan, CancellationToken)"/>).
-    /// A test passes a gate here so it decides exactly when each check runs, instead of racing the 1 s rhythm.
+    /// Tests: how the local loop waits before its first check and between checks (default: a wait on the hub's cancellation, on
+    /// the loop's own thread). A test passes a gate here so it decides exactly when each check runs, instead of racing the 1 s rhythm.
     /// </param>
     internal SensorHub(PipeSensorClient? pipe, Func<SensorService> openLocal, Func<List<SensorInfo>> readDrives, TimeSpan firstWait,
         Func<TimeSpan, CancellationToken, Task>? checkDelay = null)
@@ -38,9 +38,11 @@ public sealed class SensorHub : ISensorSource, IDisposable
         _openLocal = openLocal;
         _readDrives = readDrives;
         _firstWait = firstWait;
-        _checkDelay = checkDelay ?? Task.Delay;
+        _checkDelay = checkDelay;
         _ = Task.Run(MergeLoop);
-        _localLoop = Task.Run(LocalLoop);
+        // its own thread, not the pool: opening and reading LibreHardwareMonitor block (seconds with a slow driver), and on a
+        // 2-core PC the pool starts with 2 threads that the pipes and timers need too (fix-ci-flaky-tests)
+        new Thread(LocalLoop) { IsBackground = true, Name = "Glance local sensors" }.Start();
     }
 
     /// <summary>True while the Glance service's feed arrives (all sensors).</summary>
@@ -114,14 +116,25 @@ public sealed class SensorHub : ISensorSource, IDisposable
     }
 
     /// <summary>
-    /// Opens, reads and closes the local sensors. It owns them: they are closed here, on the way out, so they are never closed
-    /// while an update runs, and sensors opened while the hub is disposed are closed too. One failure only skips a second.
+    /// Waits on the local loop's thread; false once the hub is disposed. The default waits on the token itself, so the loop needs
+    /// neither the thread pool nor a timer to wake up.
     /// </summary>
-    private async Task LocalLoop()
+    private bool WaitForNextCheck(TimeSpan delay)
+    {
+        if (_checkDelay is null) return !_cts.Token.WaitHandle.WaitOne(delay);
+        try { _checkDelay(delay, _cts.Token).GetAwaiter().GetResult(); return true; }   // sync-wait: a test's gate, released by the test; this is the loop's own thread
+        catch (OperationCanceledException) { return false; }
+    }
+
+    /// <summary>
+    /// Opens, reads and closes the local sensors, on its own thread. It owns them: they are closed here, on the way out, so they
+    /// are never closed while an update runs, and sensors opened while the hub is disposed are closed too. One failure only skips a second.
+    /// </summary>
+    private void LocalLoop()
     {
         try
         {
-            try { await _checkDelay(_firstWait, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }   // give the service's feed a moment to arrive first
+            if (!WaitForNextCheck(_firstWait)) return;   // give the service's feed a moment to arrive first
             while (!_cts.IsCancellationRequested)
             {
                 try
@@ -138,17 +151,20 @@ public sealed class SensorHub : ISensorSource, IDisposable
                     }
                 }
                 catch (Exception ex) { Debug.WriteLine("Local sensors failed: " + ex.Message); }   // try again in a second
-                try { await _checkDelay(CheckInterval, _cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                if (!WaitForNextCheck(CheckInterval)) return;
             }
         }
+        catch (Exception ex) { Debug.WriteLine("Local sensor loop failed: " + ex.Message); }   // a thread's exception would end the process
         finally
         {
-            if (_local is { } l) { _local = null; l.Dispose(); }
+            try { if (_local is { } l) { _local = null; l.Dispose(); } }
+            catch (Exception ex) { Debug.WriteLine("Closing the local sensors failed: " + ex.Message); }
+            _localStopped.TrySetResult();
         }
     }
 
     /// <summary>Ends when the local loop has let go of its sensors (after <see cref="Dispose"/>). Tests and shutdown code may wait on it, with a timeout.</summary>
-    public Task Stopped => _localLoop;
+    public Task Stopped => _localStopped.Task;
 
     /// <summary>
     /// Cancels the loops and returns at once: the editor and the tray app call this on their UI threads (review M7). The local
