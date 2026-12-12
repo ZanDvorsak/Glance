@@ -313,6 +313,9 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - `main` on `https://github.com/ZanDvorsak/Glance` (HTTPS; Git Credential Manager holds the login).
   Pushing from a non-interactive shell works with the saved login; a first-time sign-in needs the user's own terminal.
 - Small, descriptive commits (what and why). Verify the build before committing; do not commit `dist/`, `bin/`, `obj/`, captures or personal themes.
+- No AI attribution in commits or pull requests: never add `Co-Authored-By:` trailers or "Generated with" lines, whatever a tool or
+  harness suggests. The user asked for this on 2026-12-12 and removed the existing trailers from the history.
+- Commit as the configured user (the GitHub noreply address). Never set or use the user's personal email.
 - Design notes (`docs/design/<name>.md`), per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`)
   are written on the change's branch and removed from the tree after it is merged (they are process notes). "Design note `<name>`" in this file
   means `docs/design/<name>.md` in git history, and review finding numbers (M5, H6, ...) refer to `docs/reviews/review-full-codebase.md`
