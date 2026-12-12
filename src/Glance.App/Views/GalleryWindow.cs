@@ -4,6 +4,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Glance.App.Ui;
 using Glance.Core.Presets;
 using Glance.Core.Sensors;
@@ -15,11 +17,11 @@ namespace Glance.App.Views;
 /// <summary>Premade widgets bound to this PC's sensors. Pick a style and colour, then add them to the screen in one click.</summary>
 public sealed class GalleryWindow : Window
 {
-    private static readonly (string name, string argb)[] Accents =
-    {
-        ("Blue", "#FF40C4FF"), ("Green", "#FF34D399"), ("Orange", "#FFFF9F43"), ("Purple", "#FFA78BFA"),
-        ("Pink", "#FFF472B6"), ("Red", "#FFFF6B6B"), ("White", "#FFFFFFFF"),
-    };
+    // The accent last chosen here and the last custom colour, kept while the editor runs (not saved in settings.json):
+    // the window opens again with the same colour, and a custom colour stays one click away after picking a swatch.
+    private static string s_preset = PresetAccents.Default;
+    private static string? s_custom;
+    private static bool s_useCustom;
 
     /// <summary>Width of a one-column card.</summary>
     private const double CardWidth = 300;
@@ -30,8 +32,27 @@ public sealed class GalleryWindow : Window
     private readonly WrapPanel _accentPanel = new();
     private readonly WrapPanel _categoryPanel = new();
     private readonly ComboBox _panelStyle = new() { ItemsSource = Enum.GetValues<PanelStyle>(), SelectedItem = PanelStyle.Glass, MinWidth = 110 };
-    private string _accent = Accents[0].argb;
+    private readonly List<(Button chip, AccentSwatch swatch)> _chips = new();
+    /// <summary>The same colour picker as the properties panel's colour rows (spectrum, palette, hex), opaque only.</summary>
+    private readonly ColorPicker _customPicker = new() { IsAlphaEnabled = false, IsAlphaVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _customRing = new()
+    {
+        BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(Tokens.RadiusControl + 3), Padding = new Thickness(1),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    /// <summary>The picker's own drop-down button (from its template): the control screen readers and tooltips see.</summary>
+    private Button? _customButton;
+    private readonly TextBlock _accentNote = Kit.Text("", "hint");
+    /// <summary>Coalesces the picker's colour changes (a drag across the spectrum sends many) into a few preview redraws a second.</summary>
+    private readonly DispatcherTimer _recolour = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    private string _preset = s_preset;
+    private string? _custom = s_custom;
+    private bool _useCustom = s_useCustom && s_custom is not null;
+    private bool _syncingPicker;
     private string? _category;
+
+    /// <summary>The accent chosen here: a swatch, or the custom colour. Presets lighten it if it is too dark to show.</summary>
+    private string Accent => _useCustom && _custom is not null ? _custom : _preset;
 
     public GalleryWindow(ISensorSource sensors, Action<WidgetPreset, PresetOptions> onAdd)
     {
@@ -43,6 +64,8 @@ public sealed class GalleryWindow : Window
         BuildAccentChips();
         BuildCategoryChips();
         _panelStyle.SelectionChanged += (_, _) => Rebuild();
+        _recolour.Tick += (_, _) => { _recolour.Stop(); Rebuild(); };
+        Closed += (_, _) => _recolour.Stop();
 
         var title = Kit.Text("More widgets", "title");
         var subtitle = Kit.Text("Ready-made widgets wired to this PC's sensors. Add as many as you like, then fine-tune them in the editor.", "hint");
@@ -51,13 +74,15 @@ public sealed class GalleryWindow : Window
         var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Tokens.S5, Margin = new Thickness(0, 0, 0, Tokens.S3) };
         options.Children.Add(Labeled("Accent", _accentPanel));
         options.Children.Add(Labeled("Card style", _panelStyle));
+        _accentNote.Margin = new Thickness(0, 0, 0, Tokens.S3);
+        _accentNote.TextWrapping = TextWrapping.Wrap;
         var cats = Labeled("Show", _categoryPanel);
 
         var scroll = new ScrollViewer { Content = _cards, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
         var dock = new DockPanel { Margin = new Thickness(Tokens.S5) };
-        DockPanel.SetDock(title, Dock.Top); DockPanel.SetDock(subtitle, Dock.Top); DockPanel.SetDock(options, Dock.Top); DockPanel.SetDock(cats, Dock.Top);
-        dock.Children.Add(title); dock.Children.Add(subtitle); dock.Children.Add(options); dock.Children.Add(cats);
+        DockPanel.SetDock(title, Dock.Top); DockPanel.SetDock(subtitle, Dock.Top); DockPanel.SetDock(options, Dock.Top); DockPanel.SetDock(_accentNote, Dock.Top); DockPanel.SetDock(cats, Dock.Top);
+        dock.Children.Add(title); dock.Children.Add(subtitle); dock.Children.Add(options); dock.Children.Add(_accentNote); dock.Children.Add(cats);
         cats.Margin = new Thickness(0, 0, 0, Tokens.S4);
         dock.Children.Add(scroll);
         Content = dock;
@@ -73,25 +98,80 @@ public sealed class GalleryWindow : Window
         return new StackPanel { Orientation = Orientation.Horizontal, Children = { cap, c } };
     }
 
+    /// <summary>
+    /// The swatches and, after them, the custom colour. Built once and updated in place (<see cref="ShowAccent"/>), so the picker's
+    /// flyout stays open while its colour changes.
+    /// </summary>
     private void BuildAccentChips()
     {
-        _accentPanel.Children.Clear();
-        foreach (var (name, argb) in Accents)
+        foreach (var swatch in PresetAccents.Swatches)
         {
-            var color = Color.Parse(argb);
-            bool selected = argb == _accent;
             var chip = new Button
             {
                 Width = 26, Height = 26, Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(13),
-                Background = new SolidColorBrush(color), BorderThickness = new Thickness(2),
+                Background = new SolidColorBrush(Color.Parse(swatch.Argb)), BorderThickness = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
             };
-            if (selected) chip.Res(Button.BorderBrushProperty, "Glance.Text1"); else chip.BorderBrush = Brushes.Transparent;
-            Avalonia.Automation.AutomationProperties.SetName(chip, name + (selected ? ", chosen" : ""));
-            ToolTip.SetTip(chip, name);
-            chip.Click += (_, _) => { _accent = argb; BuildAccentChips(); Rebuild(); };
+            ToolTip.SetTip(chip, swatch.Name);
+            chip.Click += (_, _) => { _preset = swatch.Argb; _useCustom = false; Remember(); ShowAccent(); Rebuild(); };
+            _chips.Add((chip, swatch));
             _accentPanel.Children.Add(chip);
         }
+
+        _customRing.Child = _customPicker;
+        _customPicker.TemplateApplied += (_, _) =>
+        {
+            _customButton = _customPicker.GetVisualDescendants().OfType<Button>().FirstOrDefault();
+            if (_customButton is not null) ToolTip.SetTip(_customButton, "Custom colour");
+            ShowAccent();
+        };
+        // a colour picked or typed becomes the accent at once; the previews follow a moment later (_recolour)
+        _customPicker.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != ColorPicker.ColorProperty || _syncingPicker) return;
+            if (!PresetAccents.TryRead(ColorText.ToHex(255, _customPicker.Color.R, _customPicker.Color.G, _customPicker.Color.B), out var hex)) return;   // never Color.ToString(): it writes names
+            _custom = hex; _useCustom = true; Remember(); ShowAccent();
+            if (!_recolour.IsEnabled) _recolour.Start();
+        };
+        // opening the picker again brings back the custom colour chosen before, as a click on a swatch would
+        _customPicker.AddHandler(Button.ClickEvent, (_, _) =>
+        {
+            if (_custom is null || _useCustom) return;
+            _useCustom = true; Remember(); ShowAccent(); Rebuild();
+        }, handledEventsToo: true);
+        _accentPanel.Children.Add(_customRing);
+        ShowAccent();
     }
+
+    /// <summary>Marks the chosen swatch (or the custom colour) and says when the presets lighten a custom colour.</summary>
+    private void ShowAccent()
+    {
+        foreach (var (chip, swatch) in _chips)
+        {
+            bool selected = !_useCustom && swatch.Argb == _preset;
+            if (selected) chip.Res(Button.BorderBrushProperty, "Glance.Text1"); else chip.BorderBrush = Brushes.Transparent;
+            Avalonia.Automation.AutomationProperties.SetName(chip, swatch.Name + (selected ? ", chosen" : ""));
+        }
+
+        if (_useCustom) _customRing.Res(Border.BorderBrushProperty, "Glance.Text1"); else _customRing.BorderBrush = Brushes.Transparent;
+        var customName = "Custom colour" + (_useCustom ? ", chosen" : "");
+        Avalonia.Automation.AutomationProperties.SetName(_customPicker, customName);
+        if (_customButton is not null) Avalonia.Automation.AutomationProperties.SetName(_customButton, customName);
+
+        // the picker shows the custom colour, or the chosen swatch's colour until a custom one is picked (so it starts from there)
+        var shown = Color.Parse(_custom ?? _preset);
+        if (_customPicker.Color != shown)
+        {
+            _syncingPicker = true;
+            try { _customPicker.Color = shown; } finally { _syncingPicker = false; }
+        }
+
+        var drawn = PresetAccents.Readable(Accent);
+        bool lightened = _useCustom && drawn != Accent;
+        _accentNote.IsVisible = lightened;
+        if (lightened) _accentNote.Text = $"This colour is too dark to show on the screen, so the widgets use a lighter shade of it ({drawn.Replace("#FF", "#")}).";
+    }
+
+    private void Remember() { s_preset = _preset; s_custom = _custom; s_useCustom = _useCustom; }
 
     private void BuildCategoryChips()
     {
@@ -113,7 +193,7 @@ public sealed class GalleryWindow : Window
     {
         _cards.Children.Clear();
         var snapshot = _sensors.Snapshot;
-        var options = new PresetOptions(_accent, _panelStyle.SelectedItem is PanelStyle s ? s : PanelStyle.Glass);
+        var options = new PresetOptions(Accent, _panelStyle.SelectedItem is PanelStyle s ? s : PanelStyle.Glass);
         using var renderer = new ThemeRenderer();
 
         foreach (var preset in PresetLibrary.All.Where(p => _category is null || p.Category == _category))
