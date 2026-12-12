@@ -107,6 +107,104 @@ public class PresetAccentTests
     }
 
     [Theory]
+    // reference values from Björn Ottosson's OKLab (sRGB in, L / chroma / hue in degrees)
+    [InlineData("#FFFFFFFF", 1.000, 0.000, double.NaN)]
+    [InlineData("#FF000000", 0.000, 0.000, double.NaN)]
+    [InlineData("#FFFF0000", 0.628, 0.258, 29.2)]
+    [InlineData("#FF00FF00", 0.866, 0.295, 142.5)]
+    [InlineData("#FF0000FF", 0.452, 0.313, 264.1)]
+    [InlineData("#FF808080", 0.600, 0.000, double.NaN)]
+    public void OKLab_matches_known_values(string colour, double l, double chroma, double hue)
+    {
+        var c = Argb.Parse(colour);
+        Assert.Equal(l, PresetAccents.Lightness(c), 0.002);
+        Assert.Equal(chroma, PresetAccents.Chroma(c), 0.002);
+        if (!double.IsNaN(hue)) Assert.Equal(hue, PresetAccents.Hue(c), 0.3);
+    }
+
+    [Fact]
+    public void Lightening_lands_on_real_screen_colours_that_read_back_at_their_lightness()
+    {
+        // the inverse OKLab: a lifted colour measured again has the lightness it was lifted to (give or take one byte of rounding)
+        foreach (var colour in new[] { "#FF121646", "#FF400000", "#FF2E0B3A", "#FF000000" })
+        {
+            var drawn = Argb.Parse(PresetAccents.Readable(colour));
+            Assert.InRange(PresetAccents.Lightness(drawn), PresetAccents.MinLightness, 0.62);
+        }
+        Assert.Equal(Argb.Parse("#FF737373"), Argb.Parse(PresetAccents.Readable("#FF000000")));
+    }
+
+    // ---- the window's choice --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_new_choice_is_the_default_swatch_with_no_custom_colour()
+    {
+        var a = new AccentChoice();
+        Assert.Equal(PresetAccents.Default, a.Accent);
+        Assert.Null(a.Custom);
+        Assert.False(a.UseCustom);
+        Assert.False(a.Lightened);
+        Assert.Equal(PresetAccents.Default, a.PickerColour);
+        Assert.False(a.ReuseCustom());   // nothing to bring back yet
+        Assert.False(a.UseCustom);
+    }
+
+    [Fact]
+    public void A_custom_colour_becomes_the_accent_and_stays_after_a_swatch_is_picked()
+    {
+        var a = new AccentChoice();
+        Assert.True(a.PickCustom("#80FFD23F"));
+        Assert.Equal("#FFFFD23F", a.Accent);   // opaque
+        Assert.True(a.UseCustom);
+        Assert.Equal("#FFFFD23F", a.PickerColour);
+
+        Assert.True(a.PickSwatch("#FFFF6B6B"));
+        Assert.False(a.UseCustom);
+        Assert.Equal("#FFFF6B6B", a.Accent);
+        Assert.Equal("#FFFFD23F", a.Custom);          // kept
+        Assert.Equal("#FFFFD23F", a.PickerColour);    // the picker still shows it
+
+        Assert.True(a.ReuseCustom());
+        Assert.Equal("#FFFFD23F", a.Accent);
+        Assert.False(a.ReuseCustom());   // already the accent
+    }
+
+    [Fact]
+    public void The_picker_starts_from_the_chosen_swatch_until_a_custom_colour_exists()
+    {
+        var a = new AccentChoice();
+        a.PickSwatch("#FFA78BFA");
+        Assert.Equal("#FFA78BFA", a.PickerColour);
+        Assert.False(a.PickCustom("not a colour"));
+        Assert.False(a.UseCustom);
+        Assert.Null(a.Custom);
+    }
+
+    [Fact]
+    public void Only_a_change_of_accent_asks_for_a_redraw()
+    {
+        var a = new AccentChoice();
+        Assert.False(a.PickSwatch(PresetAccents.Default));   // already Blue
+        Assert.False(a.PickCustom(PresetAccents.Default));   // same colour, now as the custom one
+        Assert.True(a.UseCustom);
+        Assert.False(a.PickSwatch(PresetAccents.Default));   // back to the swatch, same colour
+        Assert.False(a.UseCustom);
+    }
+
+    [Fact]
+    public void The_choice_says_when_the_presets_lighten_it()
+    {
+        var a = new AccentChoice();
+        a.PickCustom("#FF121646");
+        Assert.True(a.Lightened);
+        Assert.Equal(PresetAccents.Readable("#FF121646"), a.Drawn);
+        a.PickSwatch("#FFFFFFFF");
+        Assert.False(a.Lightened);
+        a.PickCustom("#FFFFF3B0");
+        Assert.False(a.Lightened);
+    }
+
+    [Theory]
     [InlineData("#80FF0000", "#FFFF0000")]
     [InlineData("#00FF6B6B", "#FFFF6B6B")]
     [InlineData("#abc", "#FFAABBCC")]

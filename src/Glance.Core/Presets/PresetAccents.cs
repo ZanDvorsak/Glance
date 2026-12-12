@@ -8,7 +8,7 @@ public sealed record AccentSwatch(string Name, string Argb);
 
 /// <summary>
 /// The accent colours of the presets: the gallery's ready-made swatches, reading a custom colour, and the rule that keeps any
-/// colour readable on the dark screens the presets are drawn on (design note <c>widgets-custom-accent</c>).
+/// colour readable on the dark screens the presets are drawn on (walkthrough <c>docs/walkthroughs/widgets-custom-accent.md</c> in git history).
 /// </summary>
 /// <remarks>
 /// The presets draw the accent as a bar or arc on a thin grey track, as a graph line on a dark card, and as small arrows on the

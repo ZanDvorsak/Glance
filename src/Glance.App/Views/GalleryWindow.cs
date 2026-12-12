@@ -19,9 +19,7 @@ public sealed class GalleryWindow : Window
 {
     // The accent last chosen here and the last custom colour, kept while the editor runs (not saved in settings.json):
     // the window opens again with the same colour, and a custom colour stays one click away after picking a swatch.
-    private static string s_preset = PresetAccents.Default;
-    private static string? s_custom;
-    private static bool s_useCustom;
+    private static readonly AccentChoice s_accent = new();
 
     /// <summary>Width of a one-column card.</summary>
     private const double CardWidth = 300;
@@ -44,15 +42,12 @@ public sealed class GalleryWindow : Window
     private Button? _customButton;
     private readonly TextBlock _accentNote = Kit.Text("", "hint");
     /// <summary>Coalesces the picker's colour changes (a drag across the spectrum sends many) into a few preview redraws a second.</summary>
-    private readonly DispatcherTimer _recolour = new() { Interval = TimeSpan.FromMilliseconds(120) };
-    private string _preset = s_preset;
-    private string? _custom = s_custom;
-    private bool _useCustom = s_useCustom && s_custom is not null;
+    private readonly DispatcherTimer _recolour = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private bool _syncingPicker;
     private string? _category;
+    /// <summary>The preview images on show, so a rebuild (several a second while a custom colour is dragged) frees their bitmaps.</summary>
+    private readonly List<Image> _thumbnails = new();
 
-    /// <summary>The accent chosen here: a swatch, or the custom colour. Presets lighten it if it is too dark to show.</summary>
-    private string Accent => _useCustom && _custom is not null ? _custom : _preset;
 
     public GalleryWindow(ISensorSource sensors, Action<WidgetPreset, PresetOptions> onAdd)
     {
@@ -65,7 +60,7 @@ public sealed class GalleryWindow : Window
         BuildCategoryChips();
         _panelStyle.SelectionChanged += (_, _) => Rebuild();
         _recolour.Tick += (_, _) => { _recolour.Stop(); Rebuild(); };
-        Closed += (_, _) => _recolour.Stop();
+        Closed += (_, _) => { _recolour.Stop(); ReleaseThumbnails(); };
 
         var title = Kit.Text("More widgets", "title");
         var subtitle = Kit.Text("Ready-made widgets wired to this PC's sensors. Add as many as you like, then fine-tune them in the editor.", "hint");
@@ -112,7 +107,7 @@ public sealed class GalleryWindow : Window
                 Background = new SolidColorBrush(Color.Parse(swatch.Argb)), BorderThickness = new Thickness(2), VerticalAlignment = VerticalAlignment.Center,
             };
             ToolTip.SetTip(chip, swatch.Name);
-            chip.Click += (_, _) => { _preset = swatch.Argb; _useCustom = false; Remember(); ShowAccent(); Rebuild(); };
+            chip.Click += (_, _) => { bool changed = s_accent.PickSwatch(swatch.Argb); ShowAccent(); if (changed) Rebuild(); };
             _chips.Add((chip, swatch));
             _accentPanel.Children.Add(chip);
         }
@@ -129,14 +124,18 @@ public sealed class GalleryWindow : Window
         {
             if (e.Property != ColorPicker.ColorProperty || _syncingPicker) return;
             if (!PresetAccents.TryRead(ColorText.ToHex(255, _customPicker.Color.R, _customPicker.Color.G, _customPicker.Color.B), out var hex)) return;   // never Color.ToString(): it writes names
-            _custom = hex; _useCustom = true; Remember(); ShowAccent();
-            if (!_recolour.IsEnabled) _recolour.Start();
+            bool changed = s_accent.PickCustom(hex);
+            ShowAccent();
+            if (changed && !_recolour.IsEnabled) _recolour.Start();
         };
-        // opening the picker again brings back the custom colour chosen before, as a click on a swatch would
-        _customPicker.AddHandler(Button.ClickEvent, (_, _) =>
+        // opening the picker again brings back the custom colour chosen before, as a click on a swatch would; only its own drop-down
+        // button counts (clicks inside the open flyout bubble up here too)
+        _customPicker.AddHandler(Button.ClickEvent, (_, e) =>
         {
-            if (_custom is null || _useCustom) return;
-            _useCustom = true; Remember(); ShowAccent(); Rebuild();
+            if (_customButton is null || !ReferenceEquals(e.Source, _customButton)) return;
+            bool changed = s_accent.ReuseCustom();
+            ShowAccent();
+            if (changed) Rebuild();
         }, handledEventsToo: true);
         _accentPanel.Children.Add(_customRing);
         ShowAccent();
@@ -147,31 +146,28 @@ public sealed class GalleryWindow : Window
     {
         foreach (var (chip, swatch) in _chips)
         {
-            bool selected = !_useCustom && swatch.Argb == _preset;
+            bool selected = !s_accent.UseCustom && swatch.Argb == s_accent.Preset;
             if (selected) chip.Res(Button.BorderBrushProperty, "Glance.Text1"); else chip.BorderBrush = Brushes.Transparent;
             Avalonia.Automation.AutomationProperties.SetName(chip, swatch.Name + (selected ? ", chosen" : ""));
         }
 
-        if (_useCustom) _customRing.Res(Border.BorderBrushProperty, "Glance.Text1"); else _customRing.BorderBrush = Brushes.Transparent;
-        var customName = "Custom colour" + (_useCustom ? ", chosen" : "");
+        if (s_accent.UseCustom) _customRing.Res(Border.BorderBrushProperty, "Glance.Text1"); else _customRing.BorderBrush = Brushes.Transparent;
+        var customName = "Custom colour" + (s_accent.UseCustom ? ", chosen" : "");
         Avalonia.Automation.AutomationProperties.SetName(_customPicker, customName);
         if (_customButton is not null) Avalonia.Automation.AutomationProperties.SetName(_customButton, customName);
 
         // the picker shows the custom colour, or the chosen swatch's colour until a custom one is picked (so it starts from there)
-        var shown = Color.Parse(_custom ?? _preset);
+        var shown = Color.Parse(s_accent.PickerColour);
         if (_customPicker.Color != shown)
         {
             _syncingPicker = true;
             try { _customPicker.Color = shown; } finally { _syncingPicker = false; }
         }
 
-        var drawn = PresetAccents.Readable(Accent);
-        bool lightened = _useCustom && drawn != Accent;
-        _accentNote.IsVisible = lightened;
-        if (lightened) _accentNote.Text = $"This colour is too dark to show on the screen, so the widgets use a lighter shade of it ({drawn.Replace("#FF", "#")}).";
+        _accentNote.IsVisible = s_accent.Lightened;
+        if (s_accent.Lightened)
+            _accentNote.Text = $"This colour would not stand out on the dark cards and level tracks, so the widgets use a lighter shade of it ({s_accent.Drawn.Replace("#FF", "#")}).";
     }
-
-    private void Remember() { s_preset = _preset; s_custom = _custom; s_useCustom = _useCustom; }
 
     private void BuildCategoryChips()
     {
@@ -192,8 +188,9 @@ public sealed class GalleryWindow : Window
     private void Rebuild()
     {
         _cards.Children.Clear();
+        ReleaseThumbnails();
         var snapshot = _sensors.Snapshot;
-        var options = new PresetOptions(Accent, _panelStyle.SelectedItem is PanelStyle s ? s : PanelStyle.Glass);
+        var options = new PresetOptions(s_accent.Accent, _panelStyle.SelectedItem is PanelStyle s ? s : PanelStyle.Glass);
         using var renderer = new ThemeRenderer();
 
         foreach (var preset in PresetLibrary.All.Where(p => _category is null || p.Category == _category))
@@ -209,6 +206,7 @@ public sealed class GalleryWindow : Window
         // row or a whole row wide (PreviewSizing) so they keep a readable size instead of shrinking into a one-column card
         int span = PreviewSizing.GallerySpan(result.Width);
         var image = new Image { Source = Thumbnail(result, renderer), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center };
+        _thumbnails.Add(image);
         // shown on a plain dark screen, the way the widgets look on a display
         var stage = new Border { Child = image, CornerRadius = new CornerRadius(Tokens.RadiusControl), Padding = new Thickness(Tokens.S3), ClipToBounds = true };
         if (span == 1) stage.Height = 190;
@@ -249,6 +247,18 @@ public sealed class GalleryWindow : Window
         card.VerticalAlignment = VerticalAlignment.Top;
         card.Margin = new Thickness(0, 0, Tokens.S3, Tokens.S3);
         return card;
+    }
+
+    /// <summary>Frees the bitmaps of previews that are no longer shown (called after they leave the window).</summary>
+    private void ReleaseThumbnails()
+    {
+        foreach (var image in _thumbnails)
+        {
+            var bitmap = image.Source as Bitmap;
+            image.Source = null;
+            bitmap?.Dispose();
+        }
+        _thumbnails.Clear();
     }
 
     /// <summary>Renders the preset with this PC's current values (graphs get a pre-filled history) into an Avalonia bitmap.</summary>
