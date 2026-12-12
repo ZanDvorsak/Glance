@@ -3,7 +3,7 @@
 This walkthrough is for a mid-level developer. It explains why the suite passed on a 16-core PC but failed now and then on
 GitHub's 2-core runner, on commits that only changed docs, each time on a different test, and what was changed so it does not.
 
-**The change:** branch `claude/fix-ci-flaky-tests` on top of `main` `888e874`.
+**The change:** branch `claude/fix-ci-flaky-tests` on top of `main` `ba3ad02`.
 **Files:** `src/Glance.Core/Sensors/{SensorHub,LocalSensorSource}.cs`, `src/Glance.Core/Control/ControlPipeClient.cs`;
 `src/Glance.Tests/TestTiming.cs` (the pool floor), the new `PipeHangUpTests.cs`, and `SensorFeedTests.cs`, `SensorFeedReviewTests.cs`,
 `FfmpegReviewFixTests.cs`, `ImporterAndRendererTests.cs`, `ReviewFixTests.cs`.

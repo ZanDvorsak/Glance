@@ -1,7 +1,7 @@
 # Review: tests that fail on GitHub's 2-core runner (fix-ci-flaky-tests)
 
 - **Verdict:** merge after one CI run on the branch. Root cause found and reproduced locally. The product changes are small and tested first, no test checks less than before, and the full suite is green under 16, 2 and 1 cores.
-- **Base:** `main` `888e874`. **Branch:** `claude/fix-ci-flaky-tests`. Not pushed, so GitHub CI has not run it yet.
+- **Base:** `main` `ba3ad02`. **Branch:** `claude/fix-ci-flaky-tests`. Not pushed, so GitHub CI has not run it yet.
 - **Build/tests:** build 0 errors.
   - Before the last small change (the re-send counter, below): 7 full runs passed, 1492/1492 each. Three ran on all 16 cores (~19 s), three with `DOTNET_PROCESSOR_COUNT=2` (~43 s) and one with `DOTNET_PROCESSOR_COUNT=1` (~74 s).
   - After it: 3 more green runs (see "Final runs").
@@ -16,7 +16,7 @@
    - That is why three-line async tests took 20–46 s on CI.
    - It is also why the hub test's `hw.Inside` poll ran after 48 s: by then the fake's 15 s wait had ended, and the flag was false again.
    - Verified: with `xUnit.MaxParallelThreads=16` under 2 cores the long durations vanished, and the hub test then failed in 4 s on the pool instead.
-3. **Not flakes.** The four 28 Nov failures ran before `fix-elevated-pipe-owner` (`e94d9cf`, 20:20 +01) and the first `fix-flaky-tests` (`a40c781`, 22:40 +01). The runs were at 19:38 and 20:37 +01.
+3. **Not flakes.** The four 28 Nov failures ran before `fix-elevated-pipe-owner` (`535f46f`, 20:20 +01) and the first `fix-flaky-tests` (`e9862b6`, 22:40 +01). The runs were at 19:38 and 20:37 +01.
    - 46176*: "served by BUILTIN\Administrators" in `DisplayServiceTests`/`UiThread*Tests`.
    - 46182*: `SensorPipeTests`, L4 and M13, which that fix made deterministic.
 
