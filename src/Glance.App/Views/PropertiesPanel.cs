@@ -233,6 +233,7 @@ public sealed class PropertiesPanel : ScrollViewer
         var nud = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, FormatString = "0.##",
             Value = Convert.ToDecimal(Prop(prop).GetValue(_target)) };
         nud.FontFeatures = TabularFigures;
+        if (ScreenAxis.IsVertical(prop)) ScreenDirection.Apply(nud);   // Y: ^ moves the widget up the screen
         nud.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.ValueProperty && nud.Value is { } v) Set(prop, (double)v); };
         _updaters[prop] = () => { var v = Convert.ToDecimal(Prop(prop).GetValue(_target)); if (nud.Value != v) nud.Value = v; };
         Row(label, nud);
