@@ -330,8 +330,12 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - .NET 10 is supported until 14 Nov 2028. Move to .NET 12 (LTS, due Nov 2027) before then; skip .NET 11 (short-term support, also ends Nov 2028).
 - Since .NET 10 the exes are marked CET-compatible, but `libusb0.dll`, `libSkiaSharp.dll` and `libHarfBuzzSharp.dll` are not. The 0.4.0 test
   install worked on the user's CET-capable CPU; other PCs are unverified. If a PC reports a CET crash, check these DLLs first.
-- USB recovery fixes (branch `claude/fix-usb-recovery-b80183`, worktree still present) are not merged; they wait for the user's check on the
-  real display with `Glance.Demo --probe` (added on that branch).
+- USB recovery (review finding M12) is parked, not merged: the problem has never been seen, so the user chose to leave it out (Dec 2026).
+  Today a USB command's status reply is read but not checked, and a frame transfer that breaks off partway is not repaired; the service
+  closes and reopens the display, and nobody has checked whether that brings this firmware back in step. Symptom to watch for: the display
+  stays garbled or frozen until it is unplugged and replugged. The fix, with tests and a hardware probe (`Glance.Demo --probe`), is on the
+  local branch `claude/fix-usb-recovery-b80183` (from 26 Nov 2026, 114 commits behind 0.4.0, one conflict in `RunnerContext.cs`; design
+  note `docs/design/fix-usb-recovery.md` on that branch). Its reply checks were never run on the real display, so run the probe before merging.
 - Tests: the FFmpeg video tests (`VideoReviewFixTests`) are skipped on GitHub's CI, which has no FFmpeg, so they only run on a PC with FFmpeg.
   `TrayDisplayOpenerTests` waits up to 1.5 s on the real clock for a retry; a fake clock would make it deterministic.
 - No licence file. The repo is private; pick a licence before making it public (the commit history shows the author's email).
