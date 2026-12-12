@@ -41,8 +41,9 @@ Branch `claude/lock-widgets`, from `main` at 0.4.1 (`073a5e9`). Design: `docs/de
 5. **Checked: UI thread.** No new blocking work; `UiThreadBlockingScanTests` and `ConfigureAwaitGuardTests` pass.
 6. **Checked: live theme to an older tray.** A live theme with `"Locked": true` sent to an installed 0.4.1 tray app deserializes
    fine: `Theme`'s JSON options do not reject unknown members.
-7. **Conflict risk with `claude/group-typed-resize`.** That branch had no commits when this one was finished. Overlap is likely
-   only in `PropertiesPanel.Show` (one line here) and nearby `MainWindow.cs` code; the press and nudge handlers changed here.
+7. **Conflict risk with `claude/group-typed-resize`.** Its commit `f312473` (typed X/Y/W/H on a group) touches
+   `PropertiesPanel.cs` and one line of `MainWindow.cs`. `git merge-tree` reports no conflicts with this branch. The combined
+   build was not tested; by design the two do not interact, since typed values are not guarded by the lock.
 
 ## Verification
 
