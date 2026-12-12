@@ -92,3 +92,17 @@ folder and find each other there.
 | `docs/PROTOCOL.md` | The display's USB protocol, reverse-engineered from a capture |
 | `docs/WALKTHROUGH.md` | A walkthrough of how the code works and why |
 | `AGENTS.md` | Notes for AI coding agents working on this repo |
+| `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `licenses/` | Glance's licence, and the notices and licences of the third-party software in the package |
+
+## Licence
+
+Copyright (C) 2026 Cdzan
+
+Glance is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+Glance is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License in [`LICENSE`](LICENSE) for more details.
+
+The installer and zip also contain third-party libraries under their own licences (MIT, MPL-2.0, Apache-2.0, BSD and the
+SIL Open Font License); see [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).

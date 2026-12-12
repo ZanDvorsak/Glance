@@ -341,4 +341,6 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
   note `docs/design/fix-usb-recovery.md` on that branch). Its reply checks were never run on the real display, so run the probe before merging.
 - Tests: the FFmpeg video tests (`VideoReviewFixTests`) are skipped on GitHub's CI, which has no FFmpeg, so they only run on a PC with FFmpeg.
   `TrayDisplayOpenerTests` waits up to 1.5 s on the real clock for a retry; a fake clock would make it deterministic.
-- No licence file. The repo is private; pick a licence before making it public (the commit history shows the author's email).
+- Glance is GPL-3.0 (`LICENSE`). `THIRD-PARTY-NOTICES.txt` and `licenses/` cover the libraries in the package; `build/publish.ps1`
+  copies all three into `dist\Glance`, so the zip and the installer carry them. When a package is added or its version changes, update
+  the notices (version, copyright, licence file). The repo is still private, and the commit history shows the author's email.

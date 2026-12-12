@@ -57,6 +57,10 @@ if ($Sign) {
 
 Copy-Item (Join-Path $repo 'README.md') $out -Force
 Copy-Item (Join-Path $repo 'assets\glance.ico') $out -Force
+# GPL-3.0 for Glance, plus the notices and licences of the third-party software in the package (the installer takes them from here)
+Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $out 'LICENSE.txt') -Force
+Copy-Item (Join-Path $repo 'THIRD-PARTY-NOTICES.txt') $out -Force
+Copy-Item (Join-Path $repo 'licenses') (Join-Path $out 'licenses') -Recurse -Force
 
 $bytes = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("Package folder: {0}  ({1:N0} MB, {2} files)" -f $out, ($bytes / 1MB), (Get-ChildItem $out -Recurse -File).Count) -ForegroundColor Green
