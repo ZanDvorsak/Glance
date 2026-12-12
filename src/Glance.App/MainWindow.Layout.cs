@@ -209,6 +209,7 @@ public sealed partial class MainWindow
         "Alt with the arrow keys or a drag: move one widget of a group on its own",
         "Shift while resizing: keep the proportions",
         "Delete: delete the selected widget",
+        "Ctrl+L: lock or unlock the selected widget and its group, so drags, handles and arrow keys leave it in place",
         "Ctrl+click or Shift+click in Layers: select several layers, then Group them",
         "In the preview window: Space or Right for the next page, Left for the previous one, F11 for full screen, Esc to leave full screen",
     };
@@ -297,12 +298,13 @@ public sealed partial class MainWindow
             row.Children.Add(name);
             var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             if (!string.IsNullOrEmpty(w.Group)) marks.Children.Add(Kit.Glyph(Glyphs.Group, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
+            if (w.Locked) marks.Children.Add(Kit.Glyph(Glyphs.Lock, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
             if (!w.Visible) marks.Children.Add(Kit.Glyph(Glyphs.Hidden, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
             Grid.SetColumn(marks, 2);
             row.Children.Add(marks);
             var li = new ListBoxItem { Content = row };
             AutomationProperties.SetName(li, w.Name);
-            var tip = Kit.KindName(w.Kind) + (w.Visible ? "" : ", hidden") + (string.IsNullOrEmpty(w.Group) ? "" : ". Group " + w.Group + ": moves with its group; hold Alt to move it alone.");
+            var tip = Kit.KindName(w.Kind) + (w.Visible ? "" : ", hidden") + (w.Locked ? ", locked (Ctrl+L unlocks it)" : "") + (string.IsNullOrEmpty(w.Group) ? "" : ". Group " + w.Group + ": moves with its group; hold Alt to move it alone.");
             ToolTip.SetTip(li, tip);
             return li;
         }).ToList();
@@ -527,7 +529,7 @@ public sealed partial class MainWindow
         _preview.PointerMoved += OnPreviewMoved;
         _preview.PointerReleased += (_, e) =>
         {
-            _dragging = false; _handle = Handle.None; _groupScaler = null;
+            _dragging = false; _drag = null; _handle = Handle.None; _groupScaler = null;
             e.Pointer.Capture(null);
             _commitTimer.Stop(); CommitNow();      // one undo step per drag or resize
         };

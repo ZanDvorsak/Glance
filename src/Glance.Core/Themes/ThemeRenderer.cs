@@ -111,12 +111,49 @@ public sealed class ThemeRenderer : IDisposable
 
             using var fill = new SKPaint { Style = SKPaintStyle.Fill, Color = SKColors.White, IsAntialias = true };
             using var edge = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, Color = new SKColor(0x40, 0xC4, 0xFF), IsAntialias = true };
+            // a locked widget (or a group with a locked member) cannot be resized by hand: a lock badge instead of handles
+            if (LockRules.ResizeBlocker(page.Widgets, selected) is not null)
+            {
+                DrawLockBadge(canvas, box, theme.Width, theme.Height, edge);
+                return;
+            }
             foreach (var (_, rect) in Handles.Layout(box, members.Count > 1 || Handles.IsFree(selected), HandleSize))
             {
                 canvas.DrawRect(rect, fill);
                 canvas.DrawRect(rect, edge);
             }
         }
+    }
+
+    /// <summary>Side of the lock badge drawn on a locked selection, in theme pixels.</summary>
+    public const float LockBadgeSize = 14;
+
+    /// <summary>Where the lock badge of a locked selection sits: centred on the box's top-right corner, pulled inside the
+    /// screen when the corner is at its edge.</summary>
+    public static SKRect LockBadgeRect(SKRect box, float screenWidth, float screenHeight)
+    {
+        float s = LockBadgeSize;
+        float x = Math.Clamp(box.Right - s / 2, 0, Math.Max(0, screenWidth - s));
+        float y = Math.Clamp(box.Top - s / 2, 0, Math.Max(0, screenHeight - s));
+        return new SKRect(x, y, x + s, y + s);
+    }
+
+    private static void DrawLockBadge(SKCanvas canvas, SKRect box, float width, float height, SKPaint edge)
+    {
+        var r = LockBadgeRect(box, width, height);
+        using var back = new SKPaint { Style = SKPaintStyle.Fill, Color = new SKColor(0x20, 0x20, 0x20, 0xF0), IsAntialias = true };
+        canvas.DrawRoundRect(r, 3, 3, back);
+        canvas.DrawRoundRect(r, 3, 3, edge);
+        float cx = r.MidX, cy = r.MidY;
+        using var ink = new SKPaint { Style = SKPaintStyle.Fill, Color = SKColors.White, IsAntialias = true };
+        canvas.DrawRoundRect(new SKRect(cx - 3.5f, cy - 0.5f, cx + 3.5f, cy + 4.5f), 1, 1, ink);   // the body
+        using var shackle = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.4f, Color = SKColors.White, IsAntialias = true };
+        using var path = new SKPath();
+        path.MoveTo(cx - 2.2f, cy);
+        path.LineTo(cx - 2.2f, cy - 2.5f);
+        path.ArcTo(new SKRect(cx - 2.2f, cy - 4.7f, cx + 2.2f, cy - 0.3f), 180, 180, false);
+        path.LineTo(cx + 2.2f, cy);
+        canvas.DrawPath(path, shackle);
     }
 
     /// <summary>

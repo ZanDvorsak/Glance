@@ -86,6 +86,11 @@ Glance follows Windows' light or dark mode and its accent colour. The window nee
   (hold **Shift** to keep the shape). Hold **Alt** while dragging a piece to move just that piece.
 - **Make your own group**: Ctrl+click or Shift+click several layers in **Layers**, then click the group button above the list.
   The ungroup button next to it splits a group again.
+- **Lock** a widget so it cannot be moved by accident: tick **Locked** under **Visible** in the inspector, or press **Ctrl+L**
+  (that locks or unlocks the whole group). A locked widget shows a lock badge instead of handles and a lock in **Layers**;
+  dragging it, its handles and the arrow keys leave it in place, and one locked part holds its whole group (**Alt** still moves an
+  unlocked part on its own). You can still select it, change it in the inspector (typing a new X or width works), or delete it.
+  **Duplicate** makes an unlocked copy.
 - The buttons above **Layers** bring the selected widget forward, send it backward, duplicate, group, ungroup and delete it.
   Hover over a button to see what it does.
 - **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover everything, including page changes. **Help > Keyboard shortcuts** lists the rest.

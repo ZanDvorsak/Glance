@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window
     private bool _dragging;
     private Point _dragOffset;
     private Point? _hoverPoint;   // the pointer over the preview (theme pixels), so Alt can refresh the cursor without a move
-    private List<(Widget w, double x, double y)> _dragMembers = new();
+    private MoveDrag? _drag;      // the widgets the current drag moves (null when the press hit something locked)
     private GalleryWindow? _gallery;
     private int _presetsAdded;
     private Handle _handle;                       // resize handle currently being dragged
@@ -114,7 +114,7 @@ public sealed partial class MainWindow : Window
         _props.ChooseSensor = ChooseSensorAsync;
         _props.FindSensor = id => _hub.Snapshot.FirstOrDefault(s => s.Id == id);
         _props.Monitors = () => _monitorsProbe.Value;
-        _props.Edited += name => { if (name is "Name" or "Visible") RefreshLayers(); UpdateTitle(); };
+        _props.Edited += name => { if (name is "Name" or "Visible" or "Locked") RefreshLayers(); UpdateTitle(); };
         _monitorsProbe.Poke();
 
         Content = BuildLayout();
@@ -187,7 +187,7 @@ public sealed partial class MainWindow : Window
     private void SwitchPage(int index)
     {
         _theme.ActivePageIndex = Math.Clamp(index, 0, _theme.Pages.Count - 1);
-        _dragging = false; _handle = Handle.None;
+        _dragging = false; _drag = null; _handle = Handle.None;
         _selected = null;
         RefreshLayers();
         _props.Show(_theme, null);
@@ -884,6 +884,7 @@ public sealed partial class MainWindow : Window
     {
         if (_selected is null) return;
         var c = _selected.Clone(); c.X += 10; c.Y += 10;
+        c.Locked = false;   // the copy lands 10 px off, and the next thing to do with it is move it into place
         _theme.Widgets.Insert(_theme.Widgets.IndexOf(_selected) + 1, c);
         RefreshLayers();
         SelectWidget(c);
@@ -929,8 +930,8 @@ public sealed partial class MainWindow : Window
         Focus();
         var p = ToTheme(e.GetPosition(_preview));
 
-        // resize handles of the selected widget take priority over everything underneath
-        if (_selected is not null)
+        // resize handles of the selected widget take priority over everything underneath (a locked selection has none)
+        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected) is null)
         {
             var (box, free, members) = SelectionBox();
             var h = Handles.HitTest(box, free, (float)p.X, (float)p.Y, ThemeRenderer.HandleSize, 3);
@@ -949,11 +950,12 @@ public sealed partial class MainWindow : Window
         var hit = GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt)?.Widget;
         if (hit is null) { SelectWidget(null); return; }
         if (!ReferenceEquals(hit, _selected)) SelectWidget(hit);
+        // widgets of the same group (a premade widget) move together; hold Alt to move just this one.
+        // A locked widget, or a group with a locked member, is selected but not dragged.
+        _drag = MoveDrag.Start(_theme.Widgets, hit, alt, out var blocker);
+        if (blocker is not null) { _status.Text = LockRules.Explain(blocker, hit); return; }
         _dragging = true;
         _dragOffset = new Point(p.X - hit.X, p.Y - hit.Y);
-        // widgets of the same group (a premade widget) move together; hold Alt to move just this one
-        var moveGroup = !alt && !string.IsNullOrEmpty(hit.Group);
-        _dragMembers = (moveGroup ? _theme.Widgets.Where(w => w.Group == hit.Group) : new[] { hit }).Select(w => (w, w.X, w.Y)).ToList();
         e.Pointer.Capture(_preview);
     }
 
@@ -961,20 +963,34 @@ public sealed partial class MainWindow : Window
     {
         var p = ToTheme(e.GetPosition(_preview));
         if (_handle != Handle.None && _selected is not null) { ResizeTo(p, e.KeyModifiers.HasFlag(KeyModifiers.Shift)); return; }
-        if (!_dragging || _selected is null) { _hoverPoint = p; UpdateCursor(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt)); return; }
-        double nx = Math.Round(p.X - _dragOffset.X), ny = Math.Round(p.Y - _dragOffset.Y);
-        var head = _dragMembers.FirstOrDefault(m => ReferenceEquals(m.w, _selected));
-        if (head.w is null) { _selected.X = nx; _selected.Y = ny; return; }
-        double dx = nx - head.x, dy = ny - head.y;
-        foreach (var m in _dragMembers) { m.w.X = m.x + dx; m.w.Y = m.y + dy; }
+        if (!_dragging || _drag is null) { _hoverPoint = p; UpdateCursor(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt)); return; }
+        _drag.MoveHeadTo(Math.Round(p.X - _dragOffset.X), Math.Round(p.Y - _dragOffset.Y));
     }
 
-    /// <summary>Moves the selected widget, and the rest of its group unless <paramref name="single"/> (Alt) is held.</summary>
+    /// <summary>Moves the selected widget, and the rest of its group unless <paramref name="single"/> (Alt) is held;
+    /// nothing moves when one of them is locked.</summary>
     private void Nudge(double dx, double dy, bool single)
     {
         if (_selected is null) return;
-        var members = !single && !string.IsNullOrEmpty(_selected.Group) ? _theme.Widgets.Where(w => w.Group == _selected.Group).ToList() : new List<Widget> { _selected };
-        foreach (var w in members) { w.X += dx; w.Y += dy; }
+        if (LockRules.Nudge(_theme.Widgets, _selected, dx, dy, single) is { } blocker) _status.Text = LockRules.Explain(blocker, _selected);
+    }
+
+    /// <summary>Ctrl+L: locks the layers selected in the list (or the selected widget), each with its whole group; unlocks
+    /// them when they are all locked already.</summary>
+    private void ToggleLockSelected()
+    {
+        var picked = _layers.Selection.SelectedIndexes.Select(i => _theme.Widgets[_theme.Widgets.Count - 1 - i]).ToList();
+        if (picked.Count == 0 && _selected is not null) picked.Add(_selected);
+        var targets = LockRules.ToggleTargets(_theme.Widgets, picked);
+        if (targets.Count == 0) { _status.Text = "Select a widget first, then press Ctrl+L to lock or unlock it."; return; }
+        var locked = LockRules.Toggle(targets);
+        var keep = _selected;
+        RefreshLayers();
+        SelectWidget(keep);
+        var what = targets.Count == 1 ? $"\"{targets[0].Name}\"" : $"{targets.Count} widgets";
+        _status.Text = locked
+            ? $"Locked {what}. Drags, resize handles and arrow keys leave {(targets.Count == 1 ? "it" : "them")} in place; typed values still apply."
+            : $"Unlocked {what}.";
     }
 
     /// <summary>Alt pressed or released while the pointer rests over the preview: Alt ignores group boxes, so the cursor
@@ -990,12 +1006,14 @@ public sealed partial class MainWindow : Window
     private void UpdateCursor(Point p, bool alt)
     {
         Handle h = Handle.None;
-        if (_selected is not null)
+        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected) is null)
         {
             var (box, free, _) = SelectionBox();
             h = Handles.HitTest(box, free, (float)p.X, (float)p.Y, ThemeRenderer.HandleSize, 3);
         }
-        bool movable = h == Handle.None && GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt) is not null;
+        // locked things get the plain arrow: a press selects them but does not drag
+        bool movable = h == Handle.None && GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt) is { } hit
+            && LockRules.Blocker(LockRules.MoveSet(_theme.Widgets, hit.Widget, alt), hit.Widget) is null;
         var type = h switch
         {
             Handle.TopLeft => StandardCursorType.TopLeftCorner,
@@ -1063,6 +1081,7 @@ public sealed partial class MainWindow : Window
             bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
             if (e.Key == Key.Z && !shift) { DoUndo(); e.Handled = true; return; }
             if (e.Key == Key.Y || (e.Key == Key.Z && shift)) { DoRedo(); e.Handled = true; return; }
+            if (e.Key == Key.L && !shift) { ToggleLockSelected(); e.Handled = true; return; }
         }
         if (_selected is null) return;
         var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;

@@ -31,7 +31,7 @@ public static class Glyphs
         Export = "", Import = "", New = "", Usb = "", Widget = "", FullScreen = "",
         Window = "", More = "", ChevronDown = "", Info = "", Warning = "", Help = "",
         Setup = "", Service = "", Brightness = "", Power = "", Live = "", Rename = "",
-        Monitor = "";
+        Monitor = "", Lock = "";
 }
 
 public static class Kit
