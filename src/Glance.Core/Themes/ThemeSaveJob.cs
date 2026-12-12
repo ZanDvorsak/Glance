@@ -6,7 +6,8 @@ namespace Glance.Core.Themes;
 /// <item><see cref="Begin"/> (UI thread): takes a detached copy of the theme, so nothing else reads the live one off the UI thread.</item>
 /// <item><see cref="Run"/> (any thread): <see cref="Theme.Save"/> on the copy: copies the files and writes theme.json.</item>
 /// <item><see cref="Apply"/> (UI thread): gives the live theme the new file paths and folder, as <see cref="Theme.Save"/>
-/// would have. A path the user changed while the save ran is left as the user set it, and
+/// would have, and the name it was saved under (Save As to another file renames it, see <see cref="ThemeNaming"/>).
+/// A path or name the user changed while the save ran is left as the user set it, and
 /// <see cref="ChangedWhileSaving"/> says the file does not have those edits yet.</item>
 /// </list>
 /// </summary>
@@ -16,15 +17,18 @@ public sealed class ThemeSaveJob
     private readonly Theme _copy;
     private readonly List<Widget> _liveWidgets;
     private readonly List<(string Image, string Font)> _before;
+    private readonly string _nameBefore;
     private bool? _moved;
 
-    private ThemeSaveJob(Theme live, string path)
+    private ThemeSaveJob(Theme live, string path, string? name)
     {
         Path = path;
         _live = live;
         SavedFrom = live.ToSnapshot();
         _copy = new Theme { BaseFolder = live.BaseFolder, ActivePageIndex = live.ActivePageIndex };
         _copy.ApplySnapshot(SavedFrom);
+        _nameBefore = live.Name;
+        if (!string.IsNullOrWhiteSpace(name)) _copy.Name = name;   // the file gets the new name; the live theme only once it is written
         _liveWidgets = live.Pages.SelectMany(p => p.Widgets).ToList();
         _before = _liveWidgets.Select(w => (w.ImagePath, w.FontFile)).ToList();
         if (_copy.Pages.SelectMany(p => p.Widgets).Count() != _liveWidgets.Count)
@@ -43,11 +47,15 @@ public sealed class ThemeSaveJob
     /// <summary>After <see cref="Apply"/>: the theme moved to another folder (see <see cref="Theme.Save"/>).</summary>
     public bool Moved { get; private set; }
 
+    /// <summary>After <see cref="Apply"/>: the live theme took the new name this save was given.</summary>
+    public bool Renamed { get; private set; }
+
     /// <summary>The saved state (with the new paths), for the undo history's baseline. Valid after <see cref="Run"/>.</summary>
     public string SavedSnapshot => _copy.ToSnapshot();
 
     /// <summary>On the UI thread: copy what will be saved. Cheap (one JSON round trip).</summary>
-    public static ThemeSaveJob Begin(Theme live, string path) => new(live, path);
+    /// <param name="name">The name to save the theme under (see <see cref="ThemeNaming.ForSave"/>); null keeps its name.</param>
+    public static ThemeSaveJob Begin(Theme live, string path, string? name = null) => new(live, path, name);
 
     /// <summary>Off the UI thread: copies the files and writes the theme. Returns <see cref="Theme.Save"/>'s "moved" result.</summary>
     public bool Run()
@@ -69,6 +77,7 @@ public sealed class ThemeSaveJob
             if (w.FontFile == _before[i].Font) w.FontFile = saved[i].FontFile;
         }
         _live.BaseFolder = _copy.BaseFolder;
+        if (_live.Name == _nameBefore && _copy.Name != _nameBefore) { _live.Name = _copy.Name; Renamed = true; }
         ChangedWhileSaving = _live.ToSnapshot() != _copy.ToSnapshot();
         Moved = moved;
         return moved;
@@ -80,10 +89,11 @@ public sealed class ThemeSaveJob
     /// (docs/design/fix-tray-deadlock.md): the way back to the UI thread is always explicit.
     /// </summary>
     /// <param name="onUiThread">Runs an action on the thread that owns <paramref name="live"/> and completes when it has run.</param>
-    public static async Task<ThemeSaveJob> SaveAsync(Theme live, string path, Func<Action, Task> onUiThread)
+    /// <param name="name">The name to save the theme under (see <see cref="ThemeNaming.ForSave"/>); null keeps its name.</param>
+    public static async Task<ThemeSaveJob> SaveAsync(Theme live, string path, Func<Action, Task> onUiThread, string? name = null)
     {
         ArgumentNullException.ThrowIfNull(onUiThread);
-        var job = Begin(live, path);
+        var job = Begin(live, path, name);
         await Task.Run(job.Run).ConfigureAwait(false);
         await onUiThread(() => job.Apply()).ConfigureAwait(false);
         return job;
