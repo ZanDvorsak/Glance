@@ -4,7 +4,7 @@ using Glance.Core.Control;
 
 namespace Glance.Tests;
 
-/// <summary>Findings of review-live-lease-pipes.md in git history. Written before the fixes; each failed on the branch at a0b489c.</summary>
+/// <summary>Findings of review-live-lease-pipes.md in git history. Written before the fixes; each failed on the branch at 107868d.</summary>
 public partial class LiveLeaseTests
 {
     private const string Taken = "ERR live taken";

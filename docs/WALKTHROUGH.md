@@ -1378,16 +1378,16 @@ The commit history shows the order in which things were built. Each step stood o
 | `ffcaba9` | Custom font files and italic | A user request |
 | `525678e` | Scrollable panels; group resize; Group/Ungroup | User reports: "resizing only resizes one item" |
 | `89744ed` | Version 0.1.1 | Release |
-| `ed34498` | A full-codebase review with remedial actions | Stepping back before adding more; it found the elevated-environment problem |
-| `2db42b2` | The Windows service; the tray app loses its admin rights (0.2.0) | Review finding H6: an elevated process started with the user's environment |
-| `5c88c1f` | Fix the deadlock that left the display black | 0.2.0 showed nothing: a UI thread blocked on an `await` (section 4.11) |
+| `3b14f23` | A full-codebase review with remedial actions | Stepping back before adding more; it found the elevated-environment problem |
+| `6f088ae` | The Windows service; the tray app loses its admin rights (0.2.0) | Review finding H6: an elevated process started with the user's environment |
+| `d5a9f29` | Fix the deadlock that left the display black | 0.2.0 showed nothing: a UI thread blocked on an `await` (section 4.11) |
 | (many) | Hardening: atomic saves, theme input, renderer memory, video frames, sensor feed, UI thread, live lease, pipe owners | One branch per review finding, each with a test that failed first |
-| `ba58bf2` | Core for on-screen outputs and "no LCD" mode | Glance without the USB display |
-| `48e05aa`, `6bfd67c` | Desktop widget; screen display | The two on-screen outputs (section 4.9) |
-| `5480d5c` | Editor redesign | A clearer, native look, with the outputs in the editor (0.3.0) |
-| `143025f` | Fix the undo/redo race in the display loop | A rare fault that stopped the display loop (0.3.1) |
-| `1e481cb`, `32fcb0b` | Large presets and starter themes; drag a group by its box | Monitors and desktop widgets need bigger designs (0.3.2) |
-| `df17528` | Move to .NET 10 (LTS) | .NET 8 support ended on 10 Nov 2026 (0.4.0) |
+| `ac7b5c9` | Core for on-screen outputs and "no LCD" mode | Glance without the USB display |
+| `ce9de9c`, `a6f900a` | Desktop widget; screen display | The two on-screen outputs (section 4.9) |
+| `55511ed` | Editor redesign | A clearer, native look, with the outputs in the editor (0.3.0) |
+| `351152f` | Fix the undo/redo race in the display loop | A rare fault that stopped the display loop (0.3.1) |
+| `8acf7c8`, `7ff8263` | Large presets and starter themes; drag a group by its box | Monitors and desktop widgets need bigger designs (0.3.2) |
+| `0c8e124` | Move to .NET 10 (LTS) | .NET 8 support ended on 10 Nov 2026 (0.4.0) |
 
 Two of the more instructive debugging stories from this work:
 
