@@ -25,6 +25,8 @@ public sealed class PropertiesPanel : ScrollViewer
     private readonly Dictionary<string, Action> _updaters = new();
     private ObservableObject? _target;
     private bool _suppress;
+    private PositionFields? _position;   // X, Y, Width, Height of the selected widget, or of its whole group
+    private Action? _refreshPosition;
 
     /// <summary>Raised after any value is edited by the user.</summary>
     public event Action<string>? Edited;
@@ -59,6 +61,9 @@ public sealed class PropertiesPanel : ScrollViewer
         if (_target is not null) _target.PropertyChanged -= OnModelChanged;
         _theme = theme;
         _updaters.Clear();
+        _position?.EndRun();
+        _position = null;
+        _refreshPosition = null;
         _stack.Children.Clear();
 
         if (w is null)
@@ -173,13 +178,65 @@ public sealed class PropertiesPanel : ScrollViewer
         _stack.Children.Add(t);
     }
 
-    /// <summary>X and Y (and width and height for widgets that have a box; text widgets size by their font).</summary>
+    /// <summary>
+    /// X and Y (and width and height for widgets that have a box; text widgets size by their font). For a widget in a
+    /// group they are the group's outline, the box drawn on the screen, and act on the whole group as its handles do
+    /// (<see cref="PositionFields"/>); then every widget kind shows width and height, since the group has a box.
+    /// </summary>
     private void Position(bool box)
     {
+        var fields = _position = new PositionFields(_theme!.Widgets, (Widget)_target!);
         Section("Position and size");
-        Num("X", "X", -2000, 4000, 1); Num("Y", "Y", -2000, 4000, 1);
-        if (box) { Num("Width", "Width", 1, 4000, 1); Num("Height", "Height", 1, 4000, 1); }
+        var refreshers = new List<Action>();
+        void Field(string name, double min, double max, bool boxOnly)
+        {
+            var nud = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = 1, FormatString = "0.##",
+                Value = (decimal)fields.Get(name) };
+            nud.FontFeatures = TabularFigures;
+            nud.PropertyChanged += (_, e) =>
+            {
+                if (e.Property != NumericUpDown.ValueProperty || nud.Value is not { } v || _suppress) return;
+                fields.Set(name, (double)v);
+                Edited?.Invoke(name);
+            };
+            // the box was not rewritten while it had focus; show the current value once it is left. The run of typed values
+            // goes on (a change made anywhere else ends it), so typing 2, leaving and coming back to type 250 loses nothing
+            nud.LostFocus += (_, _) => _refreshPosition?.Invoke();
+            nud.HorizontalAlignment = HorizontalAlignment.Stretch;
+            AutomationProperties.SetName(nud, name);
+            var row = Kit.Row(name, nud);
+            _stack.Children.Add(row);
+            refreshers.Add(() =>
+            {
+                row.IsVisible = !boxOnly || box || fields.IsGroup;
+                if (nud.IsKeyboardFocusWithin) return;   // never rewrite a number while it is being typed
+                var v = (decimal)fields.Get(name);
+                if (nud.Value != v) nud.Value = v;
+            });
+        }
+        Field("X", -2000, 4000, false); Field("Y", -2000, 4000, false);
+        Field("Width", 1, 4000, true); Field("Height", 1, 4000, true);
+        var hint = Kit.Text("", "hint");
+        _stack.Children.Add(hint);
+        refreshers.Add(() =>
+        {
+            hint.IsVisible = fields.IsGroup;
+            if (fields.IsGroup)
+                hint.Text = $"These numbers are the outline of {((Widget)_target!).Group} ({fields.Count} widgets). Changing them moves or scales "
+                    + "the whole group, as dragging it does. To change this widget on its own, clear its Group.";
+        });
+        _refreshPosition = () =>
+        {
+            var prev = _suppress; _suppress = true;
+            try { foreach (var r in refreshers) r(); } finally { _suppress = prev; }
+        };
+        foreach (var name in PositionFields.Names) _updaters[name] = _refreshPosition;
+        _refreshPosition();
     }
+
+    /// <summary>Brings the position fields up to date after the preview has drawn: a group's outline comes from where its
+    /// widgets were last drawn, which changes without a property change (text that grows, a redraw after a resize).</summary>
+    public void RefreshPosition() => _refreshPosition?.Invoke();
 
     private void EnumRow(string label, string prop)
     {
