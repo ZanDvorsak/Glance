@@ -1364,30 +1364,30 @@ The commit history shows the order in which things were built. Each step stood o
 
 | Commit | What it added | What drove it |
 |---|---|---|
-| `328bfb7` | Initial import (USB driver, renderer, editor, runner) | The core idea |
-| `56a14f0` | Rename MiniLcd to Glance (with a migration of `%AppData%\MiniLcd`) | Product name; existing users' data had to move with it |
-| `37537a4` | Packaging: icon, version, publish script, installer | Making it installable |
-| `222eacf` | Fix video playback speed (`-re`) | Bug found by watching the display |
-| `befa302` | Skip identical frames; document that partial updates do not work | A measurement on the real hardware |
-| `5bcc832` | First-run setup check | Drivers are where most users get stuck |
-| `35ea8d1` | Starter themes, more premade widgets, `.glance` sharing | An empty canvas is daunting |
-| `8a63e18` | `AGENTS.md`, README | Making the project easy to pick up |
-| `e72b4c8` | Test suite and CI | Locking in behaviour before more features |
-| `a20bf70` | Tutorial with screenshots; small-window and sensor-filter fixes | User-facing polish |
-| `617fb76` | Optional code signing | Release preparation |
-| `9e5a3ee` | Custom font files and italic | A user request |
-| `a9e65bc` | Scrollable panels; group resize; Group/Ungroup | User reports: "resizing only resizes one item" |
-| `0fb5c05` | Version 0.1.1 | Release |
-| `0a9f10b` | A full-codebase review with remedial actions | Stepping back before adding more; it found the elevated-environment problem |
-| `8d2d13c` | The Windows service; the tray app loses its admin rights (0.2.0) | Review finding H6: an elevated process started with the user's environment |
-| `932a35f` | Fix the deadlock that left the display black | 0.2.0 showed nothing: a UI thread blocked on an `await` (section 4.11) |
+| `8375d3d` | Initial import (USB driver, renderer, editor, runner) | The core idea |
+| `7b2dca9` | Rename MiniLcd to Glance (with a migration of `%AppData%\MiniLcd`) | Product name; existing users' data had to move with it |
+| `f635e48` | Packaging: icon, version, publish script, installer | Making it installable |
+| `5c73238` | Fix video playback speed (`-re`) | Bug found by watching the display |
+| `5cd2095` | Skip identical frames; document that partial updates do not work | A measurement on the real hardware |
+| `7d57f3b` | First-run setup check | Drivers are where most users get stuck |
+| `6927fb2` | Starter themes, more premade widgets, `.glance` sharing | An empty canvas is daunting |
+| `6e3405c` | `AGENTS.md`, README | Making the project easy to pick up |
+| `9c4b821` | Test suite and CI | Locking in behaviour before more features |
+| `06e9800` | Tutorial with screenshots; small-window and sensor-filter fixes | User-facing polish |
+| `ff4e539` | Optional code signing | Release preparation |
+| `ffcaba9` | Custom font files and italic | A user request |
+| `525678e` | Scrollable panels; group resize; Group/Ungroup | User reports: "resizing only resizes one item" |
+| `89744ed` | Version 0.1.1 | Release |
+| `ed34498` | A full-codebase review with remedial actions | Stepping back before adding more; it found the elevated-environment problem |
+| `2db42b2` | The Windows service; the tray app loses its admin rights (0.2.0) | Review finding H6: an elevated process started with the user's environment |
+| `5c88c1f` | Fix the deadlock that left the display black | 0.2.0 showed nothing: a UI thread blocked on an `await` (section 4.11) |
 | (many) | Hardening: atomic saves, theme input, renderer memory, video frames, sensor feed, UI thread, live lease, pipe owners | One branch per review finding, each with a test that failed first |
-| `dad1e2f` | Core for on-screen outputs and "no LCD" mode | Glance without the USB display |
-| `ff04a7c`, `ba74b0c` | Desktop widget; screen display | The two on-screen outputs (section 4.9) |
-| `44b1528` | Editor redesign | A clearer, native look, with the outputs in the editor (0.3.0) |
-| `f5dd5c9` | Fix the undo/redo race in the display loop | A rare fault that stopped the display loop (0.3.1) |
-| `f94747b`, `25292bb` | Large presets and starter themes; drag a group by its box | Monitors and desktop widgets need bigger designs (0.3.2) |
-| `aaae589` | Move to .NET 10 (LTS) | .NET 8 support ended on 10 Nov 2026 (0.4.0) |
+| `ba58bf2` | Core for on-screen outputs and "no LCD" mode | Glance without the USB display |
+| `48e05aa`, `6bfd67c` | Desktop widget; screen display | The two on-screen outputs (section 4.9) |
+| `5480d5c` | Editor redesign | A clearer, native look, with the outputs in the editor (0.3.0) |
+| `143025f` | Fix the undo/redo race in the display loop | A rare fault that stopped the display loop (0.3.1) |
+| `1e481cb`, `32fcb0b` | Large presets and starter themes; drag a group by its box | Monitors and desktop widgets need bigger designs (0.3.2) |
+| `df17528` | Move to .NET 10 (LTS) | .NET 8 support ended on 10 Nov 2026 (0.4.0) |
 
 Two of the more instructive debugging stories from this work:
 
