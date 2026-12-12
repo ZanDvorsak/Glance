@@ -71,7 +71,7 @@ dotnet build Glance.sln -c Release
 
 ## Architecture
 
-Three processes cooperate; all reference `Glance.Core`. Design and reasons: `docs/design/runner-service.md`.
+Three processes cooperate; all reference `Glance.Core`. Design and reasons: design note `runner-service`.
 
 ```
 Glance.Service (LocalSystem, Windows service, session 0; environment from the Service Control Manager)
@@ -114,7 +114,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   created first and serves `[]` until it is ready. `SensorHub` (Core) in the tray and the editor prefers the service's feed and falls back
   to basic local sensors; the feed counts as gone when its snapshot is 5 s old, even while the pipe stays connected (each line
   is `{"Seq","AgeMs","Sensors"}`; NaN/Infinity are sent as no value; one failing device never stops the others; see
-  `docs/design/fix-sensor-feed.md`). Drive-space sensors come from `DriveSensors`.
+  design note `fix-sensor-feed`). Drive-space sensors come from `DriveSensors`.
 - **Tray control pipe commands** (one line each, reply `OK ...`): `STATUS`, `RELOAD`, `PAUSE`, `RESUME`, `EXIT`, `NEXT`, `PREV`, `PAGE <n>`
   (0 releases), `BRIGHTNESS <0-7>`, `LIVE <base64 folder> <base64 theme json>` (show the editor's unsaved theme; `-` for no folder),
   `LIVE_CLEAR`, `LIVE_KEEP` (heartbeat; `ERR no live theme` asks the editor to send pin, brightness and theme again;
@@ -154,7 +154,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   manifest); the installer only starts Windows tools while elevated. `StartupHookSupport` stays off for the service and the tray app.
 - **Settings and themes:** `%AppData%\Glance` (`settings.json`, `Themes\<name>\theme.json` + `assets\`), read only by that user's processes.
   On first use, the old `%AppData%\MiniLcd` folder is copied over (the app used to be called MiniLcd).
-- **Outputs** (`settings.json` `Outputs`, `Glance.Core.Outputs`, `docs/design/feature-on-screen-outputs.md`): `LcdEnabled` (default true),
+- **Outputs** (`settings.json` `Outputs`, `Glance.Core.Outputs`, design note `feature-on-screen-outputs`): `LcdEnabled` (default true),
   `Widget { Enabled, Layer: Desktop|Normal|TopMost, ClickThrough, Placement { MonitorId, X, Y, Scale } }`, `Screen { Mode: Off|FullScreen|Window,
   MonitorId, StartAtSignIn, WindowBounds }`. Placement is relative to a monitor (`\.\DISPLAY2`), not absolute. Unknown enum values read as
   the default (`LenientEnumConverter`). `Outputs` is written only with `AppSettings.Update` (read-modify-write, worker thread); the editor
@@ -236,7 +236,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor;
   a press anywhere in a group's drawn box (`GroupOps.Union`), gaps included, picks the group (`GroupOps.HitTest`, tested; Alt = direct hits only).
-  The **Large** category and the summary cards (`LargePresets.cs`, `docs/design/large-presets.md`) use the instrument look of `Instrument`:
+  The **Large** category and the summary cards (`LargePresets.cs`, design note `large-presets`) use the instrument look of `Instrument`:
   Bahnschrift numbers placed by baseline, muted labels, thin tracks, graphs without fill (`Widget.FillArea`). Resizable presets take a slot
   from templates (`PresetFit`: width, optional height; drives show as many as fit). Templates set `Theme.Width`/`Height` (Essentials 480 x 320,
   Full HD monitor 1920 x 1080, Desktop sidebar 420 x 1080, Status strip 1600 x 110). `PreviewSizing` decides how wide the gallery and
@@ -249,7 +249,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   `VideoSource` finds and starts ffmpeg on its own thread (never the UI thread); frames are reference counted, so draw them only
   through an `AcquireFrame()` lease. While a video widget is resized, the renderer keeps the running decoder and stretches its frames;
   a decoder for the new size starts once the size has been stable for 500 ms. A stopped ffmpeg is retried after 5 s, doubling per failed run up to 60 s (logged once to runner.log)
-  (`docs/design/fix-video-frames.md`). `Ffmpeg.Find` keeps its
+  (design note `fix-video-frames`). `Ffmpeg.Find` keeps its
   elevated rule for any elevated caller: it only accepts a copy that only administrators can change
   (`FolderTrust.CheckExecutable(exe, TrustScope.FolderFiles)`: the exe, the files next to it, its folder and every folder above it, no links). The editor's
   FFmpeg button and the setup check install per user (no prompt). `SetupChecks.MachineInstallScript` (machine scope, resets the package
@@ -260,7 +260,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 
 - .NET 10 (LTS), C# 14 with nullable enabled, root namespace `Glance.*`. UI is built in code; the property editor is **reflection based**:
   `PropertiesPanel` rows refer to `Widget` property names, so keep names and `PropertyChanged` names in sync.
-- **Editor look** (`docs/design/editor-redesign.md`): colours, type and radii are tokens in `App.axaml` (`Glance.*` brushes, dark and light);
+- **Editor look** (design note `editor-redesign`): colours, type and radii are tokens in `App.axaml` (`Glance.*` brushes, dark and light);
   spacing, glyphs and small builders are in `App/Ui/Kit.cs` (`Tokens`, `Glyphs`, `Kit`). Use them instead of hex colours or font sizes in code.
   The accent follows Windows (`AccentPalette`, Core). Sentence case; no all-caps labels, middle dots, letter badges or monospace labels.
   UI states that need logic go in Core and get tests (`ShowOnStatus`, `ScreenSizes`, `RecentThemes`).
@@ -273,7 +273,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 - Elevation: only the service has administrator rights (LocalSystem, environment from the SCM). The tray app and the editor are `asInvoker`
   and must never run elevated (the installer starts them with `runasoriginaluser`). Never add a `requireAdministrator` manifest (a test fails).
 - Do not block the UI thread (editor or tray app) with USB, pipe, process, registry or big-file work (review M7,
-  `docs/design/fix-ui-thread.md`). The editor's display open/close and the tray's display check go through a `SerialWork` (Core,
+  design note `fix-ui-thread`). The editor's display open/close and the tray's display check go through a `SerialWork` (Core,
   ordered, never on the caller's thread); the tray opens with `TrayDisplayOpener`; file work goes through `Task.Run` (Save through
   `ThemeSaveJob`); slow yes/no checks through `BackgroundProbe`. Mark blocking helpers `[WorkerThread]`. Fire-and-forget tasks go
   through `TaskObserver.Observe` (never a bare `_ =`). `UiThreadBlockingScanTests` scans `Glance.App` and `Glance.Runner` for known
@@ -281,12 +281,12 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   `// ui-thread-ok: reason` comment. Avalonia controls refuse other threads: read them on the UI thread before handing work over.
 - **Every `await` in `Glance.Core` needs `ConfigureAwait(false)`** (CA2007 is a build error there, and `ConfigureAwaitGuardTests` scans
   the source). The tray app and the editor call Core from their UI threads and block on it; an await that resumes on the caller's
-  context deadlocks (that left the display black in 0.2.0, `docs/design/fix-tray-deadlock.md`). Never block on a task
+  context deadlocks (that left the display black in 0.2.0, design note `fix-tray-deadlock`). Never block on a task
   (`.Result`, `.Wait()`, `GetAwaiter().GetResult()`) without a timeout; test such code on `UiLikeContext` (tests), not only under xUnit.
   The tray app opens the display with `TrayDisplayOpener` (Core, tested), never on its UI thread; blocking waits in Core need a timeout
   or a `// sync-wait: <why>` comment (`ConfigureAwaitGuardTests` scans for `.Wait()`, `.Result`, `GetResult()`).
 - Rendering races: the editor mutates the theme while a pusher or the virtual display's pump renders it; renderers catch `InvalidOperationException` and retry next frame.
-  Background readers copy the page list only with `DisplayPusher.StablePages` (never throws; `ToArray` does when the list grows mid-copy, `docs/design/fix-undo-loop-race.md`).
+  Background readers copy the page list only with `DisplayPusher.StablePages` (never throws; `ToArray` does when the list grows mid-copy, design note `fix-undo-loop-race`).
 
 ## Verifying changes
 
@@ -300,7 +300,7 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
   `TestSupport.cs` has `Fake.Typical()` (a realistic LibreHardwareMonitor-style sensor list) and helpers to render a theme to a bitmap.
 - Tests never use the real pipe names (`SensorPipeServer`, `PipeSensorClient`, `DisplayServer`, `RemoteFrameDisplay` and `ControlPipeClient` take a
   name) so they cannot collide with a running service or tray app. `DisplayServiceTests` runs the display server and client over real pipes with
-  `FakeDisplay`, fake session lookups and a fake clock; the test servers run as the test process, so tests trust the owner Windows gives their own pipes (`TestPipes.Own` = the token's default owner, `TokenOwner`: the user, or Administrators when elevated as on GitHub's CI), and a server that plays a squatter names the user as owner (`TestPipes.UserOwned`); see `docs/design/fix-elevated-pipe-owner.md`.
+  `FakeDisplay`, fake session lookups and a fake clock; the test servers run as the test process, so tests trust the owner Windows gives their own pipes (`TestPipes.Own` = the token's default owner, `TokenOwner`: the user, or Administrators when elevated as on GitHub's CI), and a server that plays a squatter names the user as owner (`TestPipes.UserOwned`); see design note `fix-elevated-pipe-owner`.
 - **Not testable here (needs an installed service):** the service entry (`NativeService`), its real start before sign-in, PRESHUTDOWN timing,
   the installer's `sc.exe` steps, upgrade from 0.1.1. `ServiceLayoutTests` only check that the installer text matches the tested rules.
 - CI (`.github/workflows/ci.yml`) builds the solution and runs the tests on every push.
@@ -313,8 +313,11 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - `main` on `https://github.com/ZanDvorsak/Glance` (HTTPS; Git Credential Manager holds the login).
   Pushing from a non-interactive shell works with the saved login; a first-time sign-in needs the user's own terminal.
 - Small, descriptive commits (what and why). Verify the build before committing; do not commit `dist/`, `bin/`, `obj/`, captures or personal themes.
-- Per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`) are written on the change's branch and
-  removed from the tree after it is merged (they are process notes); find them with `git log --all -- 'docs/reviews/*' 'docs/walkthroughs/*'`. `review-full-codebase.md` stays (its finding numbers are cited above).
+- Design notes (`docs/design/<name>.md`), per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`)
+  are written on the change's branch and removed from the tree after it is merged (they are process notes). "Design note `<name>`" in this file
+  means `docs/design/<name>.md` in git history, and review finding numbers (M5, H6, ...) refer to `docs/reviews/review-full-codebase.md`
+  there too. Read one with `git log --all --oneline -- docs/design/<name>.md`, then `git show <commit>^:docs/design/<name>.md` on the commit
+  that deleted it. `docs/WALKTHROUGH.md` is the lasting overview.
 
 ## Known gaps / ideas
 
@@ -323,10 +326,10 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - Full-screen video is limited to ~2.5 fps by USB; GIFs and small animations look better.
 - UI code (`Glance.App`) has no automated tests; its logic should live in `Glance.Core` where it can be tested.
 - The service ships in every release since 0.3.0 and runs on the user's PC, but no agent has installed it or run the manual test plan in
-  `docs/design/runner-service.md` (that needs admin rights and a real install). Before anyone signs in the display stays dark (decision for
+  design note `runner-service` (that needs admin rights and a real install). Before anyone signs in the display stays dark (decision for
   the user: an admin-chosen boot theme would need rendering in SYSTEM again).
 - On-screen outputs: known limits and what still needs hands and eyes (mixed DPI, unplugging monitors, sleep/wake, "Open when Glance starts") are listed
-  per change request in `docs/design/feature-on-screen-outputs.md`.
+  per change request in design note `feature-on-screen-outputs`.
 - .NET 10 is supported until 14 Nov 2028. Move to .NET 12 (LTS, due Nov 2027) before then; skip .NET 11 (short-term support, also ends Nov 2028).
 - Since .NET 10 the exes are marked CET-compatible, but `libusb0.dll`, `libSkiaSharp.dll` and `libHarfBuzzSharp.dll` are not. The 0.4.0 test
   install worked on the user's CET-capable CPU; other PCs are unverified. If a PC reports a CET crash, check these DLLs first.
