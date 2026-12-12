@@ -6,6 +6,10 @@ namespace Glance.Core.Presets;
 
 public enum PanelStyle { Glass, Solid, None }
 
+/// <summary>
+/// How presets are drawn. <paramref name="Accent"/> may be any colour (one of <see cref="PresetAccents.Swatches"/> or a custom one);
+/// the presets draw with <see cref="PresetAccents.Readable"/> of it, so a colour too dark for the screen is lightened.
+/// </summary>
 public sealed record PresetOptions(string Accent = "#FF40C4FF", PanelStyle Panel = PanelStyle.Glass);
 
 /// <summary>The widgets of a preset laid out from (0,0), their overall size, and any sensors that could not be found on this PC.</summary>
@@ -50,10 +54,20 @@ internal sealed class Ctx
 
     public const string Muted = "#FF9AA4B5";
     public const string White = "#FFFFFFFF";
+    public const string SolidPanel = "#FF161B26";
+    public const string GlassPanel = "#A00B0E14";
+    /// <summary>The track under bars and gauges (translucent, so it lightens the card under it).</summary>
+    public const string TrackColor = "#33FFFFFF";
+    public const string GraphGrid = "#22FFFFFF";
 
-    public Ctx(IReadOnlyList<SensorInfo> sensors, PresetOptions options) { Sensors = sensors; Options = options; _map = new AidaSensorMap(sensors); }
+    public Ctx(IReadOnlyList<SensorInfo> sensors, PresetOptions options)
+    {
+        Sensors = sensors; Options = options; _map = new AidaSensorMap(sensors);
+        Accent = PresetAccents.Readable(options.Accent);
+    }
 
-    public string Accent => Options.Accent;
+    /// <summary>The accent every preset draws with: the chosen colour, lightened when it would not show (<see cref="PresetAccents.Readable"/>).</summary>
+    public string Accent { get; }
 
     public static readonly string[] CpuIds = { "/amdcpu/", "/intelcpu/", "/cpu/" };
     public static readonly string[] GpuIds = { "/gpu-", "/gpu/" };
@@ -91,7 +105,7 @@ internal sealed class Ctx
 
     public Widget? Panel(double w, double h)
     {
-        var color = Options.Panel switch { PanelStyle.Solid => "#FF161B26", PanelStyle.Glass => "#A00B0E14", _ => null };
+        var color = Options.Panel switch { PanelStyle.Solid => SolidPanel, PanelStyle.Glass => GlassPanel, _ => null };
         return color is null ? null : new Widget { Kind = WidgetKind.Panel, Name = "Card", X = 0, Y = 0, Width = w, Height = h, Color = color, CornerRadius = 14 };
     }
 
@@ -107,14 +121,14 @@ internal sealed class Ctx
         };
 
     public Widget Bar(string name, (string id, double mult) s, double x, double y, double w, double h, double min = 0, double max = 100, double warn = 0, double crit = 0) =>
-        new() { Kind = WidgetKind.Bar, Name = name, X = x, Y = y, Width = w, Height = h, SensorId = s.id, Multiplier = s.mult, Min = min, Max = max, Color = Accent, BackColor = "#33FFFFFF", CornerRadius = h / 2, WarnAt = warn, CritAt = crit };
+        new() { Kind = WidgetKind.Bar, Name = name, X = x, Y = y, Width = w, Height = h, SensorId = s.id, Multiplier = s.mult, Min = min, Max = max, Color = Accent, BackColor = TrackColor, CornerRadius = h / 2, WarnAt = warn, CritAt = crit };
 
     public Widget Gauge(string name, (string id, double mult) s, double x, double y, double size, string unit, string caption, double min, double max,
         double warn = 0, double crit = 0, bool ring = false) =>
         new()
         {
             Kind = WidgetKind.Gauge, Name = name, X = x, Y = y, Width = size, Height = size, SensorId = s.id, Multiplier = s.mult, Unit = unit, Text = caption,
-            Min = min, Max = max, FontSize = size * 0.22, Bold = true, Thickness = Math.Max(6, size * 0.09), Color = Accent, BackColor = "#33FFFFFF",
+            Min = min, Max = max, FontSize = size * 0.22, Bold = true, Thickness = Math.Max(6, size * 0.09), Color = Accent, BackColor = TrackColor,
             StartAngle = ring ? -90 : 135, Sweep = ring ? 360 : 270, WarnAt = warn, CritAt = crit,
         };
 
@@ -122,7 +136,7 @@ internal sealed class Ctx
         new()
         {
             Kind = WidgetKind.Graph, Name = name, X = x, Y = y, Width = w, Height = h, SensorId = s.id, Multiplier = s.mult, Min = min, Max = max,
-            Thickness = 2, Color = Accent, BackColor = "#22FFFFFF", HistorySeconds = seconds, WarnAt = warn, CritAt = crit,
+            Thickness = 2, Color = Accent, BackColor = GraphGrid, HistorySeconds = seconds, WarnAt = warn, CritAt = crit,
         };
 
     public PresetResult Done(double w, double h, params Widget?[] widgets) =>
