@@ -557,23 +557,27 @@ public sealed partial class MainWindow : Window
         }
         if (_fileBusy) { _status.Text = FileBusyText; return false; }   // another file operation started while the picker was open
         var live = _theme;
+        // saving to another file (Save As, first save) names the theme after that file; a plain save keeps the name
+        var name = ThemeNaming.ForSave(live.Name, _themePath, path);
         ThemeSaveJob job;
         using (BeginFileWork("Saving " + path + "..."))
         {
             // pictures and videos are copied off the UI thread from a copy of the theme; the editor stays usable (M7)
-            try { job = await ThemeSaveJob.SaveAsync(live, path, a => Dispatcher.UIThread.InvokeAsync(a).GetTask()); }
+            try { job = await ThemeSaveJob.SaveAsync(live, path, a => Dispatcher.UIThread.InvokeAsync(a).GetTask(), name); }
             catch (Exception ex) { _status.Text = "Save failed: " + ex.Message; return false; }
         }
         if (!ReferenceEquals(live, _theme)) { _status.Text = "Saved " + path; return true; }   // another theme was opened from a window meanwhile
 
-        // a plain save is not an undo step; a move to another folder clears the history. Edits made while saving stay an undo step.
-        _undo.AfterSave(job.ChangedWhileSaving ? job.SavedSnapshot : _theme.ToSnapshot(), job.Moved);
+        // a plain save is not an undo step; a move to another folder clears the history, and so does a new name (an undo step
+        // from before it would bring the old name back). Edits made while saving stay an undo step.
+        _undo.AfterSave(job.ChangedWhileSaving ? job.SavedSnapshot : _theme.ToSnapshot(), job.Moved || job.Renamed);
         if (job.ChangedWhileSaving) { _commitTimer.Stop(); CommitNow(); }
         UpdateUndoButtons();
         _themePath = path; _settings.LastTheme = path;
         NoteRecent(path);
         var settingsSaved = await Task.Run(() => _settings.SaveKeepingOutputs());   // reads and writes settings.json (review L1)
-        _status.Text = "Saved " + path + (job.Moved ? " (undo history cleared: the theme now lives in a new folder)" : "")
+        _status.Text = "Saved " + path + (job.Moved ? " (undo history cleared: the theme now lives in a new folder)"
+                                          : job.Renamed ? " (undo history cleared: the theme has a new name)" : "")
                        + (job.ChangedWhileSaving ? "  Changes made while saving are not in the file yet; save again to keep them." : "")
                        + (settingsSaved ? "" : SettingsNotSavedNote());
         return true;
@@ -679,7 +683,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { _status.Text = "Import failed: " + ex.Message; }
         finally { _ = Task.Run(() => { try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { } }); }
     }
-    private static string SafeName(string n) => string.Concat(n.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+    private static string SafeName(string n) => ThemeNaming.SafeFileName(n);
 
     private async Task<string?> PickImageAsync()
     {

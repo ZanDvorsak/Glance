@@ -154,6 +154,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   manifest); the installer only starts Windows tools while elevated. `StartupHookSupport` stays off for the service and the tray app.
 - **Settings and themes:** `%AppData%\Glance` (`settings.json`, `Themes\<name>\theme.json` + `assets\`), read only by that user's processes.
   On first use, the old `%AppData%\MiniLcd` folder is copied over (the app used to be called MiniLcd).
+  A theme's name (next to File, the window title, the tray tooltip) is `Theme.Name` in its file. Saving to another file (Save As, a
+  new theme's first save) renames it after that file, as the Recent menu labels it; a plain save keeps it (`ThemeNaming`, tested).
 - **Outputs** (`settings.json` `Outputs`, `Glance.Core.Outputs`, design note `feature-on-screen-outputs`): `LcdEnabled` (default true),
   `Widget { Enabled, Layer: Desktop|Normal|TopMost, ClickThrough, Placement { MonitorId, X, Y, Scale } }`, `Screen { Mode: Off|FullScreen|Window,
   MonitorId, StartAtSignIn, WindowBounds }`. Placement is relative to a monitor (`\.\DISPLAY2`), not absolute. Unknown enum values read as
