@@ -314,7 +314,7 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
   Pushing from a non-interactive shell works with the saved login; a first-time sign-in needs the user's own terminal.
 - Small, descriptive commits (what and why). Verify the build before committing; do not commit `dist/`, `bin/`, `obj/`, captures or personal themes.
 - Per-change reviews (`docs/reviews/review-<name>.md`) and walkthroughs (`docs/walkthroughs/<name>.md`) are written on the change's branch and
-  removed from the tree after it is merged (the repo is public; they are process notes); find them with `git log --all -- 'docs/reviews/*' 'docs/walkthroughs/*'`. `review-full-codebase.md` stays (its finding numbers are cited above).
+  removed from the tree after it is merged (they are process notes); find them with `git log --all -- 'docs/reviews/*' 'docs/walkthroughs/*'`. `review-full-codebase.md` stays (its finding numbers are cited above).
 
 ## Known gaps / ideas
 
@@ -322,8 +322,16 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 - Installer and exes are signed only with a self-signed certificate, so SmartScreen still warns. Releases are on GitHub; the latest is 0.4.0.
 - Full-screen video is limited to ~2.5 fps by USB; GIFs and small animations look better.
 - UI code (`Glance.App`) has no automated tests; its logic should live in `Glance.Core` where it can be tested.
-- The service has never been installed and run on a real PC by an agent (that needs admin rights and a real install); see the manual
-  test plan in `docs/design/runner-service.md`. Before anyone signs in the display stays dark (decision for the user: an admin-chosen
-  boot theme would need rendering in SYSTEM again).
+- The service ships in every release since 0.3.0 and runs on the user's PC, but no agent has installed it or run the manual test plan in
+  `docs/design/runner-service.md` (that needs admin rights and a real install). Before anyone signs in the display stays dark (decision for
+  the user: an admin-chosen boot theme would need rendering in SYSTEM again).
 - On-screen outputs: known limits and what still needs hands and eyes (mixed DPI, unplugging monitors, sleep/wake, "Open when Glance starts") are listed
   per change request in `docs/design/feature-on-screen-outputs.md`.
+- .NET 10 is supported until 14 Nov 2028. Move to .NET 12 (LTS, due Nov 2027) before then; skip .NET 11 (short-term support, also ends Nov 2028).
+- Since .NET 10 the exes are marked CET-compatible, but `libusb0.dll`, `libSkiaSharp.dll` and `libHarfBuzzSharp.dll` are not. The 0.4.0 test
+  install worked on the user's CET-capable CPU; other PCs are unverified. If a PC reports a CET crash, check these DLLs first.
+- USB recovery fixes (branch `claude/fix-usb-recovery-b80183`, worktree still present) are not merged; they wait for the user's check on the
+  real display with `Glance.Demo --probe` (added on that branch).
+- Tests: the FFmpeg video tests (`VideoReviewFixTests`) are skipped on GitHub's CI, which has no FFmpeg, so they only run on a PC with FFmpeg.
+  `TrayDisplayOpenerTests` waits up to 1.5 s on the real clock for a retry; a fake clock would make it deterministic.
+- No licence file. The repo is private; pick a licence before making it public (the commit history shows the author's email).
