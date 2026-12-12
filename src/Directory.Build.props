@@ -4,6 +4,6 @@
     <Version>0.4.0</Version>
     <Product>Glance</Product>
     <Description>Design and run live hardware screens on small USB LCDs.</Description>
-    <Copyright>Copyright (C) 2026 Cdzan. Licensed under the GNU GPL v3.</Copyright>
+    <Copyright>Copyright (C) 2026 Žan Dvoršak. Licensed under the GNU GPL v3.</Copyright>
   </PropertyGroup>
 </Project>
