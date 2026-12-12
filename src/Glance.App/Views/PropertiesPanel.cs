@@ -193,6 +193,7 @@ public sealed class PropertiesPanel : ScrollViewer
             var nud = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = 1, FormatString = "0.##",
                 Value = (decimal)fields.Get(name) };
             nud.FontFeatures = TabularFigures;
+            if (ScreenAxis.IsVertical(name)) ScreenDirection.Apply(nud);   // Y: ^ moves the widget (or the group) up the screen
             nud.PropertyChanged += (_, e) =>
             {
                 if (e.Property != NumericUpDown.ValueProperty || nud.Value is not { } v || _suppress) return;
