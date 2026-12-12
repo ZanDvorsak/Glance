@@ -2,7 +2,7 @@
 
 This walkthrough is for a mid-level developer who wants to understand how Glance was built, why it is shaped the way it is,
 and where it could be better. Glance is a Windows app that designs live hardware screens and shows them on a small USB LCD,
-as a desktop widget, or on a monitor. It replaces the LCD designer in AIDA64. It describes Glance 0.4.0 (December 2026).
+as a desktop widget, or on a monitor. It replaces the LCD designer in AIDA64. It describes Glance 0.4.1 (December 2026).
 
 It assumes you know C# and .NET, and that you have used async/await, JSON serialization and a UI framework. You do not need to
 know USB, Skia or Avalonia: each is explained where it first appears.
