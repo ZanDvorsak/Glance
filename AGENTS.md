@@ -53,7 +53,7 @@ dotnet build Glance.sln -c Release
   Without an installed service both drive the display over USB directly, with the basic sensors. Only the installer installs the service.
 - Package: `.\build\publish.ps1` (self-contained, ~175 MB folder in `dist\Glance`, ~70 MB zip; `-FrameworkDependent` is small).
   Installer: `.\build\make-installer.ps1` (needs Inno Setup 6). `dist/` is git-ignored.
-- Version lives in `src/Directory.Build.props` only. Versions go 0.1.0, 0.1.1, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1 (a "2.0.0" was a typo and its release
+- Version lives in `src/Directory.Build.props` only. Versions go 0.1.0, 0.1.1, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1, 1.0.0 (a "2.0.0" was a typo and its release
   was removed); bump the minor version for a release with new features, the patch version for fixes only.
 - Release build (only when the user asks): `.\build\publish.ps1 -Sign` and `.\build\make-installer.ps1 -Sign` sign the exes and the
   installer with the self-signed "Glance (self-signed)" certificate in the user's store (`build\sign.ps1`; `GLANCE_SIGN_THUMBPRINT`
@@ -331,7 +331,7 @@ dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no
 ## Known gaps / ideas
 
 - No Linux/macOS support yet (needs libusb 1.0 USB backend and per-OS sensors); the code is Windows-only today.
-- Installer and exes are signed only with a self-signed certificate, so SmartScreen still warns. Releases are on GitHub; the latest is 0.4.1.
+- Installer and exes are signed only with a self-signed certificate, so SmartScreen still warns. Releases are on GitHub; the latest is 1.0.0.
 - Full-screen video is limited to ~2.5 fps by USB; GIFs and small animations look better.
 - UI code (`Glance.App`) has no automated tests; its logic should live in `Glance.Core` where it can be tested.
 - The service ships in every release since 0.3.0 and runs on the user's PC, but no agent has installed it or run the manual test plan in
