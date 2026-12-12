@@ -266,6 +266,8 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   spacing, glyphs and small builders are in `App/Ui/Kit.cs` (`Tokens`, `Glyphs`, `Kit`). Use them instead of hex colours or font sizes in code.
   The accent follows Windows (`AccentPalette`, Core). Sentence case; no all-caps labels, middle dots, letter badges or monospace labels.
   UI states that need logic go in Core and get tests (`ShowOnStatus`, `ScreenSizes`, `RecentThemes`).
+  A number field that places something vertically on the screen (Y) gets `ScreenDirection.Apply(nud)` (App/Ui; rule in `ScreenAxis`, Core):
+  its ^, Up key and wheel-up move the thing up the screen, so the number gets smaller. The value shown and saved is unchanged.
 - **Avalonia 12:** `ColorPicker` is a separate package and needs the explicit `StyleInclude` in `App.axaml`. Never set `Foreground = null`
   (it makes text invisible). `Window.Theme` clashes with our `Theme` type, so the editor aliases it (`AppTheme`).
 - Skia text and `SKPaint` etc. are `IDisposable`; use `using`. Frame buffers are BGRA premultiplied and converted per frame.
