@@ -341,7 +341,7 @@ dotnet test src/Glance.Tests -c Release      # ~1700 tests, about 20 seconds, no
 ## Known gaps / ideas
 
 - No Linux/macOS support yet (needs libusb 1.0 USB backend and per-OS sensors); the code is Windows-only today.
-- Installer and exes are signed only with a self-signed certificate, so SmartScreen still warns. Releases are on GitHub; the latest is 1.0.0.
+- Installer and exes are signed only with a self-signed certificate, so SmartScreen still warns. Releases are on GitHub; the latest is 1.1.0.
 - Full-screen video is limited to ~2.5 fps by USB; GIFs and small animations look better.
 - UI code (`Glance.App`) has no automated tests; its logic should live in `Glance.Core` where it can be tested.
 - The service ships in every release since 0.3.0 and runs on the user's PC, but no agent has installed it or run the manual test plan in
