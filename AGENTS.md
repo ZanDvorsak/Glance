@@ -53,7 +53,7 @@ dotnet build Glance.sln -c Release
   Without an installed service both drive the display over USB directly, with the basic sensors. Only the installer installs the service.
 - Package: `.\build\publish.ps1` (self-contained, ~175 MB folder in `dist\Glance`, ~70 MB zip; `-FrameworkDependent` is small).
   Installer: `.\build\make-installer.ps1` (needs Inno Setup 6). `dist/` is git-ignored.
-- Version lives in `src/Directory.Build.props` only. Versions go 0.1.0, 0.1.1, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1, 1.0.0 (a "2.0.0" was a typo and its release
+- Version lives in `src/Directory.Build.props` only. Versions go 0.1.0, 0.1.1, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.4.0, 0.4.1, 1.0.0, 1.1.0 (a "2.0.0" was a typo and its release
   was removed); bump the minor version for a release with new features, the patch version for fixes only.
 - Release build (only when the user asks): `.\build\publish.ps1 -Sign` and `.\build\make-installer.ps1 -Sign` sign the exes and the
   installer with the self-signed "Glance (self-signed)" certificate in the user's store (`build\sign.ps1`; `GLANCE_SIGN_THUMBPRINT`
