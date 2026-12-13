@@ -206,11 +206,14 @@ public sealed partial class MainWindow
         "Ctrl+S: save; Ctrl+Shift+S: save as",
         "Ctrl+Z: undo; Ctrl+Y or Ctrl+Shift+Z: redo",
         "Arrow keys: move the selected widget by 1 px, with Shift by 10 px",
+        "Double-click a part of a group, or click it in Layers: select just that part, so dragging, the handles, the arrow keys and X/Y move it on its own",
+        "Esc: from one part back to its whole group, then nothing selected",
         "Alt with the arrow keys or a drag: move one widget of a group on its own",
         "Shift while resizing: keep the proportions",
         "Delete: delete the selected widget",
-        "Ctrl+L: lock or unlock the selected widget and its group, so drags, handles and arrow keys leave it in place",
-        "Ctrl+click or Shift+click in Layers: select several layers, then Group them",
+        "Ctrl+L: lock or unlock the selected widget and its group (only the part, when one part is selected on its own), so drags, handles and arrow keys leave it in place",
+        "Ctrl+click or Shift+click in Layers: select several layers; Ctrl+G groups them",
+        "Ctrl+Shift+G: ungroup the selected group, or take a part selected on its own out of its group",
         "In the preview window: Space or Right for the next page, Left for the previous one, F11 for full screen, Esc to leave full screen",
     };
 
@@ -261,9 +264,8 @@ public sealed partial class MainWindow
                 Kit.IconButton(Glyphs.Up, "Bring forward", () => MoveSelected(+1), 14),
                 Kit.IconButton(Glyphs.Down, "Send backward", () => MoveSelected(-1), 14),
                 Kit.IconButton(Glyphs.Duplicate, "Duplicate", DuplicateSelected, 14),
-                Kit.IconButton(Glyphs.Group, "Group the selected layers (Ctrl+click or Shift+click to select several). A group moves and resizes as one.", GroupSelected, 14),
-                Kit.IconButton(Glyphs.Ungroup, "Ungroup: split the selected widget's group into separate widgets", UngroupSelected, 14),
                 Kit.IconButton(Glyphs.Delete, "Delete (Del)", DeleteSelected, 14),
+                BuildGroupButton(),   // last: its label changes with the selection
             },
         };
         var layersHead = new StackPanel
@@ -283,34 +285,130 @@ public sealed partial class MainWindow
         return dock;
     }
 
+    private readonly Button _groupBtn = new();
+    private readonly TextBlock _groupBtnIcon = Kit.Glyph(Glyphs.Group, 14), _groupBtnText = new() { VerticalAlignment = VerticalAlignment.Center };
+    private List<LayerRow> _layerRows = new();
+    private readonly HashSet<string> _collapsed = new();   // groups folded in Layers (this session only)
+
+    /// <summary>One button for Group, Ungroup and Take out, with a label, that follows the selection (<see cref="UpdateGroupButton"/>).</summary>
+    private Button BuildGroupButton()
+    {
+        _groupBtnIcon.VerticalAlignment = VerticalAlignment.Center;
+        _groupBtnText.Classes.Add("caption");
+        _groupBtn.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _groupBtnIcon, _groupBtnText } };
+        _groupBtn.Classes.Add("quiet");   // not "icon": that style fixes the width at 32 px and cuts the label
+        _groupBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        _groupBtn.Height = 32;
+        _groupBtn.Padding = new Thickness(8, 0);
+        _groupBtn.VerticalContentAlignment = VerticalAlignment.Center;
+        _groupBtn.Click += (_, _) => RunGroupAction(GroupScope.ToolbarAction(_theme.Widgets, CurrentPick, PickedInList()));
+        return _groupBtn;
+    }
+
     private void RefreshLayers()
     {
         _syncingLayers = true;
-        // shown front-to-back so the top of the list is the top of the picture
-        _layers.ItemsSource = _theme.Widgets.Reverse().Select(w =>
+        try
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Opacity = w.Visible ? 1 : 0.5 };
-            var icon = Kit.KindIcon(w.Kind, 14);
-            icon.Res(TextBlock.ForegroundProperty, "Glance.Text2");
-            row.Children.Add(icon);
-            var name = new TextBlock { Text = w.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            Grid.SetColumn(name, 1);
-            row.Children.Add(name);
-            var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (!string.IsNullOrEmpty(w.Group)) marks.Children.Add(Kit.Glyph(Glyphs.Group, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
-            if (w.Locked) marks.Children.Add(Kit.Glyph(Glyphs.Lock, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
-            if (!w.Visible) marks.Children.Add(Kit.Glyph(Glyphs.Hidden, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
-            Grid.SetColumn(marks, 2);
-            row.Children.Add(marks);
-            var li = new ListBoxItem { Content = row };
-            AutomationProperties.SetName(li, w.Name);
-            var tip = Kit.KindName(w.Kind) + (w.Visible ? "" : ", hidden") + (w.Locked ? ", locked (Ctrl+L unlocks it)" : "") + (string.IsNullOrEmpty(w.Group) ? "" : ". Group " + w.Group + ": moves with its group; hold Alt to move it alone.");
-            ToolTip.SetTip(li, tip);
-            return li;
-        }).ToList();
-        _layers.SelectedIndex = _selected is null ? -1 : _theme.Widgets.Count - 1 - _theme.Widgets.IndexOf(_selected);
-        _layersEmpty.IsVisible = _theme.Widgets.Count == 0;
-        _syncingLayers = false;
+            // shown front-to-back so the top of the list is the top of the picture; a group's adjacent members sit indented
+            // under a header row with its name (LayerRows, Core)
+            _layerRows = LayerRows.Build(_theme.Widgets, _collapsed, CurrentPick);
+            _layers.ItemsSource = _layerRows.Select(r => r.Kind == LayerRowKind.Group ? GroupRow(r) : WidgetRow(r)).ToList();
+            _layers.SelectedIndex = LayerRows.RowOf(_layerRows, CurrentPick);
+            _layersEmpty.IsVisible = _theme.Widgets.Count == 0;
+        }
+        finally { _syncingLayers = false; }
+        UpdateGroupButton();
+    }
+
+    private ListBoxItem WidgetRow(LayerRow r)
+    {
+        var w = r.Widget!;
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Opacity = w.Visible ? 1 : 0.5 };
+        if (r.Indented) row.Margin = new Thickness(Tokens.S5, 0, 0, 0);   // under its group's header
+        var icon = Kit.KindIcon(w.Kind, 14);
+        icon.Res(TextBlock.ForegroundProperty, "Glance.Text2");
+        row.Children.Add(icon);
+        var name = new TextBlock { Text = w.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(name, 1);
+        row.Children.Add(name);
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (w.Locked) marks.Children.Add(Kit.Glyph(Glyphs.Lock, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
+        if (!w.Visible) marks.Children.Add(Kit.Glyph(Glyphs.Hidden, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
+        Grid.SetColumn(marks, 2);
+        row.Children.Add(marks);
+        var li = new ListBoxItem { Content = row };
+        AutomationProperties.SetName(li, w.Name);
+        var tip = Kit.KindName(w.Kind) + (w.Visible ? "" : ", hidden") + (w.Locked ? ", locked (Ctrl+L unlocks it)" : "")
+            + (r.Indented ? $". Part of {w.Group}: click to select it on its own and move it alone." : "");
+        ToolTip.SetTip(li, tip);
+        if (r.Indented)
+        {
+            li.ContextMenu = new ContextMenu
+            {
+                ItemsSource = new object[]
+                {
+                    MenuItemFor("Edit this part alone", () => SelectWidget(w, true)),
+                    MenuItemFor("Select whole group", () => SelectWidget(w, false)),
+                    new Separator(),
+                    MenuItemFor("Take out of group", () => { SelectWidget(w, true); RunGroupAction(GroupAction.TakeOut); }),
+                    MenuItemFor("Ungroup", () => { SelectWidget(w, false); RunGroupAction(GroupAction.Ungroup); }),
+                },
+            };
+        }
+        return li;
+    }
+
+    private ListBoxItem GroupRow(LayerRow r)
+    {
+        var group = r.Group;
+        int count = GroupOps.Members(_theme.Widgets, r.Members[0]).Count;
+        var chevron = Kit.IconButton(r.Collapsed ? Glyphs.ChevronRight : Glyphs.ChevronDown, r.Collapsed ? "Show the parts of " + group : "Fold " + group, () =>
+        {
+            if (!_collapsed.Remove(group)) _collapsed.Add(group);
+            // a part picked alone keeps its group open; folding it goes back to the whole group so the fold shows
+            if (_collapsed.Contains(group) && CurrentPick is { Alone: true } p && p.Widget.Group == group) SelectWidget(p.Widget, false);
+            else RefreshLayers();
+        }, 10);
+        chevron.Padding = new Thickness(2);
+        chevron.VerticalAlignment = VerticalAlignment.Center;
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 6 };
+        row.Children.Add(chevron);
+        var icon = Kit.Glyph(Glyphs.Group, 14).Res(TextBlock.ForegroundProperty, "Glance.Text2");
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(icon, 1);
+        row.Children.Add(icon);
+        var name = new TextBlock { Text = group, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(name, 2);
+        row.Children.Add(name);
+        var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (r.Members.Any(m => m.Locked)) marks.Children.Add(Kit.Glyph(Glyphs.Lock, 12).Res(TextBlock.ForegroundProperty, "Glance.Text3"));
+        var n = Kit.Text(count.ToString(System.Globalization.CultureInfo.CurrentCulture), "hint");
+        n.VerticalAlignment = VerticalAlignment.Center;
+        marks.Children.Add(n);
+        Grid.SetColumn(marks, 3);
+        row.Children.Add(marks);
+        var li = new ListBoxItem { Content = row };
+        AutomationProperties.SetName(li, "Group " + group);
+        ToolTip.SetTip(li, $"Group {group}: {count} widgets that move and resize together. Click to select the whole group; "
+            + "click a part below (or double-click it on the screen) to move it on its own. Ctrl+Shift+G ungroups.");
+        var head = r.Members[0];
+        li.ContextMenu = new ContextMenu
+        {
+            ItemsSource = new object[]
+            {
+                MenuItemFor("Select whole group", () => SelectWidget(head, false)),
+                MenuItemFor("Ungroup", () => { SelectWidget(head, false); RunGroupAction(GroupAction.Ungroup); }),
+            },
+        };
+        return li;
+    }
+
+    private static MenuItem MenuItemFor(string header, Action click)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => click();
+        return item;
     }
 
     // ---- centre: page tabs, the stage, the strip below -------------------------------------------------------------
@@ -518,11 +616,15 @@ public sealed partial class MainWindow
             if (_syncingLayers) return;
             if (_layers.Selection.SelectedIndexes.Count > 1)
             {
-                _status.Text = $"{_layers.Selection.SelectedIndexes.Count} layers selected. Click Group to make them move and resize together.";
+                UpdateGroupButton();
+                _status.Text = GroupScope.ToolbarAction(_theme.Widgets, CurrentPick, PickedInList()) == GroupAction.Group
+                    ? $"{PickedInList().Count} widgets selected. Click Group (Ctrl+G) to make them move and resize together."
+                    : $"{_layers.Selection.SelectedIndexes.Count} layers selected.";
                 return;
             }
-            var idx = _layers.SelectedIndex;
-            SelectWidget(idx >= 0 ? _theme.Widgets[_theme.Widgets.Count - 1 - idx] : null, fromList: true);
+            // a group's header picks the whole group; a row under it picks that part on its own
+            var pick = LayerRows.PickFor(_layerRows, _layers.SelectedIndex, CurrentPick);
+            SelectWidget(pick?.Widget, pick?.Alone ?? false, fromList: true);
         };
 
         _preview.PointerPressed += OnPreviewPressed;

@@ -57,6 +57,7 @@ widget for a screen edge) and **Status strip** (1600 × 110).
   On the right: **Show edits live** and the **Show on** buttons (see [step 8](#8-show-on-where-your-theme-appears)).
 - **Left**: **Add** has a button for each widget type (Text, Sensor, Clock, Bar, Gauge, Graph, Picture, Panel).
   **More widgets...** opens the gallery of ready-made widgets. **Layers** lists the widgets on this page; the top of the list is in front.
+  A group shows as a bold row with its name and the number of parts, with its parts indented under it.
 - **Middle**: the page tabs, then your design in a frame like the screen it is for. Below it are the size, the **Zoom** and the
   **Preview window** button.
 - **Right**: the inspector. It shows the selected widget's settings. With nothing selected it shows **Screen**: the theme's
@@ -80,19 +81,39 @@ Glance follows Windows' light or dark mode and its accent colour. The window nee
   save and goes into `.glance` exports, so the theme looks the same on another PC. Clear the **Font file** box to go back to the
   installed font. Bold and italic on a font file are simulated, so for a real bold style pick that style's own font file.
 - **Colour thresholds** change the colour with the value (for example amber at 75 and red at 90 for temperatures).
-- Widgets that came from the same ready-made widget share a **Group**. A group moves and resizes as one: select any part and an
+- Widgets that came from the same ready-made widget share a **Group**. A group moves and resizes as one: click any part and an
   outline with handles appears around the whole group. Drag from anywhere inside that outline, the empty space between parts
   included, to move the group. Dragging a handle scales every part, text and thickness included
-  (hold **Shift** to keep the shape). Hold **Alt** while dragging a piece to move just that piece.
-- **Make your own group**: Ctrl+click or Shift+click several layers in **Layers**, then click the group button above the list.
-  The ungroup button next to it splits a group again.
+  (hold **Shift** to keep the shape). The X, Y, width and height in the inspector are the group's outline.
+- **Groups in Layers**: each group is a bold row with its name and how many parts it has; its parts are indented under it.
+  Click the group's row to select the whole group. Click the arrow in front of it to fold the parts away or show them again.
+
+  ![Layers with groups, two of them folded](images/15-layers-groups.png)
+
+- **Move one part of a group**: double-click the part on the stage, or click it in **Layers**. Only that part gets the
+  handles, and a thin dotted outline shows the group it belongs to. Dragging, the handles, the arrow keys and the X and Y
+  fields now change that part alone; it stays in its group. Click another part of the same group to switch to it. Press
+  **Esc**, or click outside the group, to go back to the whole group. **Edit this part alone** and **Whole group** under
+  **Group** in the inspector do the same. Holding **Alt** while dragging a part still works too.
+
+  ![One part of a group selected on its own](images/16-group-part-alone.png)
+
+- **Group and ungroup**: the button at the right end of the Layers buttons follows what is selected.
+  - Ctrl+click or Shift+click two or more layers (a group's row counts as all its parts), then click **Group** or press
+    **Ctrl+G**. The parts move together in the list, next to the front one.
+  - Select a group, then click **Ungroup** or press **Ctrl+Shift+G**. Every part becomes a widget of its own; nothing moves.
+  - Select one part on its own, then click **Take out** or press **Ctrl+Shift+G**. That part leaves its group and stays where
+    it is; the rest stay grouped.
+  - Right-click a row in **Layers** for the same choices. **Ctrl+Z** undoes each of them in one step.
 - **Lock** a widget so it cannot be moved by accident: tick **Locked** under **Visible** in the inspector, or press **Ctrl+L**
-  (that locks or unlocks the whole group). A locked widget shows a lock badge instead of handles and a lock in **Layers**;
-  dragging it, its handles and the arrow keys leave it in place, and one locked part holds its whole group (**Alt** still moves an
-  unlocked part on its own). You can still select it, change it in the inspector (typing a new X or width works), or delete it.
+  (that locks or unlocks the whole group, or only the part when one part is selected on its own). A locked widget shows a lock
+  badge instead of handles and a lock in **Layers**; dragging it, its handles and the arrow keys leave it in place, and one
+  locked part holds its whole group. An unlocked part selected on its own still moves alone. You can still select it, change it in the inspector (typing a new X or width works), or delete it.
   **Duplicate** makes an unlocked copy.
-- The buttons above **Layers** bring the selected widget forward, send it backward, duplicate, group, ungroup and delete it.
-  Hover over a button to see what it does.
+- The buttons above **Layers** bring the selected widget forward, send it backward, duplicate and delete it, then group or
+  ungroup. They act on what is selected: a whole group moves past the next widget or group in the list, is duplicated as a new
+  group and is deleted as a whole; a part selected on its own moves only among the parts of its group. Hover over a button to
+  see what it does.
 - **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover everything, including page changes. **Help > Keyboard shortcuts** lists the rest.
 
 ## 5. Choose a sensor

@@ -8,7 +8,8 @@ namespace Glance.Core.Themes;
 /// <see cref="Widget.Group"/>) shows the group's outline, the box the editor draws and puts its handles on
 /// (<see cref="GroupOps.Union"/>), and an edit acts on the whole group the way the mouse does: X and Y move every member
 /// by the same amount, Width scales the group like dragging the right handle, Height like dragging the bottom one
-/// (<see cref="GroupOps.DragRect"/> and <see cref="GroupOps.Scaler"/>).
+/// (<see cref="GroupOps.DragRect"/> and <see cref="GroupOps.Scaler"/>). A part of a group picked alone (design note
+/// <c>group-layers-ungroup</c>) shows and edits its own values, like a widget on its own.
 /// </summary>
 /// <remarks>
 /// The number box hands over every value while the user types (2, 25, 250). A run of edits on the same group therefore
@@ -26,12 +27,14 @@ public sealed class PositionFields
 
     private readonly IList<Widget> _page;
     private readonly Widget _selected;
+    private readonly bool _alone;
     private Run? _run;
 
-    public PositionFields(IList<Widget> page, Widget selected)
+    public PositionFields(IList<Widget> page, Widget selected, bool alone = false)
     {
         _page = page;
         _selected = selected;
+        _alone = alone;
     }
 
     /// <summary>True when the selected widget belongs to a group of two or more on its page (checked on every call, so
@@ -77,7 +80,7 @@ public sealed class PositionFields
         run.Apply(t);
     }
 
-    private List<Widget> Members() => GroupOps.Members(_page, _selected);
+    private List<Widget> Members() => LockRules.MoveSet(_page, _selected, _alone);
 
     private Run? CurrentRun(List<Widget> members)
     {

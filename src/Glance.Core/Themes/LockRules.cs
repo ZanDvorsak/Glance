@@ -4,8 +4,8 @@ namespace Glance.Core.Themes;
 /// What <see cref="Widget.Locked"/> means in the editor, kept out of the editor so it can be tested (design note
 /// <c>lock-widgets</c>). A locked widget stays where it is: drags, resize handles and arrow-key nudges leave it alone.
 /// A move or resize that would carry a locked widget along (because it is in the same group) is refused as a whole, so
-/// a group never comes apart by accident: one locked member holds the whole group. Alt still moves a single unlocked
-/// member on its own. Values typed in the properties panel are deliberate and are not affected.
+/// a group never comes apart by accident: one locked member holds the whole group. A part picked alone (double-click, a member row in Layers, or Alt;
+/// design note <c>group-layers-ungroup</c>) only answers to its own lock, so an unlocked part still moves on its own. Values typed in the properties panel are deliberate and are not affected.
 /// </summary>
 public static class LockRules
 {
@@ -20,8 +20,9 @@ public static class LockRules
         head is { Locked: true } && set.Contains(head) ? head : set.FirstOrDefault(w => w.Locked);
 
     /// <summary>The locked widget that keeps the resize handles of <paramref name="selected"/> away (it or a member of its
-    /// group: a group is resized as one), or null when it may be resized.</summary>
-    public static Widget? ResizeBlocker(IEnumerable<Widget> page, Widget selected) => Blocker(GroupOps.Members(page, selected), selected);
+    /// group: a group is resized as one; only itself when picked <paramref name="alone"/>), or null when it may be resized.</summary>
+    public static Widget? ResizeBlocker(IEnumerable<Widget> page, Widget selected, bool alone = false) =>
+        Blocker(MoveSet(page, selected, alone), selected);
 
     /// <summary>Moves <paramref name="head"/> (and its group unless <paramref name="single"/>) by (dx, dy), unless a
     /// widget in that set is locked. Returns the locked widget that refused it, or null when everything moved.</summary>
@@ -36,14 +37,15 @@ public static class LockRules
     /// <summary>The status line after a drag, resize or nudge was refused.</summary>
     public static string Explain(Widget blocker, Widget head) => ReferenceEquals(blocker, head)
         ? $"\"{head.Name}\" is locked, so it stays where it is. Untick Locked in the properties, or press Ctrl+L, to move or resize it."
-        : $"\"{blocker.Name}\" is locked, so its group stays where it is. Unlock it (Ctrl+L locks and unlocks the whole group), or hold Alt to move one unlocked widget.";
+        : $"\"{blocker.Name}\" is locked, so its group stays where it is. Unlock it (Ctrl+L), or double-click one unlocked part (or click it in Layers) to move it alone.";
 
     /// <summary>What Ctrl+L locks or unlocks for the widgets picked in the editor: each of them and the rest of its group
-    /// (a group moves as one, so it locks as one). In page order, without repeats; widgets not on the page are left out.</summary>
-    public static List<Widget> ToggleTargets(IReadOnlyList<Widget> page, IEnumerable<Widget> picked)
+    /// (a group moves as one, so it locks as one), or only the picked widgets when a part is picked <paramref name="alone"/>.
+    /// In page order, without repeats; widgets not on the page are left out.</summary>
+    public static List<Widget> ToggleTargets(IReadOnlyList<Widget> page, IEnumerable<Widget> picked, bool alone = false)
     {
         var set = new HashSet<Widget>(ReferenceEqualityComparer.Instance);
-        foreach (var p in picked) foreach (var m in GroupOps.Members(page, p)) set.Add(m);
+        foreach (var p in picked) foreach (var m in MoveSet(page, p, alone)) set.Add(m);
         return page.Where(set.Contains).ToList();
     }
 

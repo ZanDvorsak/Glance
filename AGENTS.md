@@ -237,9 +237,19 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
   virtual display each host a pump.
 - **Presets** (`WidgetPresets`) are groups of widgets wired to the real sensors found on this PC (via `AidaSensorMap` lookups);
   **templates** (`ThemeTemplates`) compose presets into whole themes. Widgets from one preset share `Widget.Group` and move together in the editor;
-  a press anywhere in a group's drawn box (`GroupOps.Union`), gaps included, picks the group (`GroupOps.HitTest`, tested; Alt = direct hits only).
-  `Widget.Locked` (editor only, saved only when true) stops drags, resize handles and arrow keys; one locked member holds its group
-  (`LockRules`, `MoveDrag`, tested). Anything new that moves widgets by hand (align, distribute, paste in place) must go through `LockRules` too.
+  a press anywhere in a group's drawn box (`GroupOps.Union`), gaps included, picks the group (`GroupOps.HitTest`, tested).
+  **Group or one part** (design note `group-layers-ungroup`): the editor's selection is an `EditorPick` (widget + `Alone`). A double-click,
+  Alt, or a member row in Layers picks one part alone; inside a group other parts are picked alone too; the group's gap or Esc goes back to
+  the group (`GroupScope.Press`/`Escape`, tested). Everything that acts on the selection uses `GroupScope.Targets(page, pick)` (the part, or
+  the whole group): drag (`MoveDrag`), arrow keys, handles (`ThemeRenderer.Render(..., selectedAlone)`), `PositionFields(page, w, alone)`,
+  Delete, Duplicate (`GroupOps.Duplicate`), Ctrl+L. Layers rows come from `LayerRows` (a header per run of adjacent members, members indented,
+  folding is session-only); Bring forward / Send backward go through `LayerOrder.Move` (a group or a loose widget steps over a whole
+  item, a part alone stays inside its group). Group/Ungroup/Take out are `GroupOps.Group`/`Ungroup`/`TakeOutOfGroup` (nothing moves on
+  screen; Group gathers the block at the frontmost member), one button that follows `GroupScope.ToolbarAction`, Ctrl+G and Ctrl+Shift+G;
+  the editor runs each structural edit as one undo step (`OneStep`).
+  `Widget.Locked` (editor only, saved only when true) stops drags, resize handles and arrow keys; one locked member holds its group,
+  while a part picked alone only answers to its own lock (`LockRules`, `MoveDrag`, tested). Anything new that moves widgets by hand
+  (align, distribute, paste in place) must go through `LockRules` and `GroupScope.Targets` too.
   The **Large** category and the summary cards (`LargePresets.cs`, design note `large-presets`) use the instrument look of `Instrument`:
   Bahnschrift numbers placed by baseline, muted labels, thin tracks, graphs without fill (`Widget.FillArea`). Resizable presets take a slot
   from templates (`PresetFit`: width, optional height; drives show as many as fit). Templates set `Theme.Width`/`Height` (Essentials 480 x 320,
@@ -297,7 +307,7 @@ Glance.Runner (tray, normal user, one per session)          Glance.App (editor, 
 ## Verifying changes
 
 ```powershell
-dotnet test src/Glance.Tests -c Release      # ~1460 tests, about 20 seconds, no hardware or service needed
+dotnet test src/Glance.Tests -c Release      # ~1700 tests, about 20 seconds, no hardware or service needed
 ```
 
 - `src/Glance.Tests` (xUnit) covers the hardware-free logic: page rotation, setup diagnoses, `.glance` import safety, undo,
