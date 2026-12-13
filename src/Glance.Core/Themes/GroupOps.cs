@@ -74,6 +74,113 @@ public static class GroupOps
         return $"Group {n}";
     }
 
+    /// <summary>
+    /// Ctrl+G: gives the <paramref name="picked"/> widgets a new group name (not in <paramref name="usedNames"/>) and gathers
+    /// them in the list at the frontmost picked widget's place, keeping their order, so the group is one block in Layers.
+    /// Groups left with a single member are cleared. Returns the new name, or null (and changes nothing) for fewer than two.
+    /// </summary>
+    public static string? Group(IList<Widget> page, IEnumerable<Widget> picked, IEnumerable<string> usedNames)
+    {
+        var block = page.Where(picked.Contains).ToList();
+        if (block.Count < 2) return null;
+        var name = NewGroupName(usedNames);
+        var oldGroups = block.Select(w => w.Group).Where(g => !string.IsNullOrEmpty(g)).Distinct().ToList();
+        int front = page.IndexOf(block[^1]);
+        int at = page.Take(front).Count(w => !block.Contains(w));   // the non-members behind the frontmost stay behind
+        var order = page.Where(w => !block.Contains(w)).ToList();
+        order.InsertRange(at, block);
+        LayerOrder.Apply(page, order);
+        foreach (var w in block) w.Group = name;
+        foreach (var g in oldGroups) ClearIfLonely(page, g);
+        return name;
+    }
+
+    /// <summary>Ctrl+Shift+G on a group: clears <see cref="Widget.Group"/> on every member of the picked widgets' groups.
+    /// Nothing moves: positions, sizes, locks and order stay. Returns the widgets that changed, in page order.</summary>
+    public static List<Widget> Ungroup(IList<Widget> page, IEnumerable<Widget> picked)
+    {
+        var groups = picked.Select(w => w.Group).Where(g => !string.IsNullOrEmpty(g)).ToHashSet();
+        var changed = page.Where(w => groups.Contains(w.Group)).ToList();
+        foreach (var w in changed) w.Group = "";
+        return changed;
+    }
+
+    /// <summary>
+    /// Takes one member out of its group, keeping its place on the screen. In the list it moves to the nearer end of its
+    /// group's block (it stays when it is at an end already), so the group stays in one piece in Layers. When only one
+    /// member would be left, that one is cleared too. Returns the widgets that changed, in page order.
+    /// </summary>
+    public static List<Widget> TakeOutOfGroup(IList<Widget> page, Widget w)
+    {
+        if (string.IsNullOrEmpty(w.Group)) return new List<Widget>();
+        var group = w.Group;
+        int i = page.IndexOf(w), lo = i, hi = i;
+        while (lo - 1 >= 0 && page[lo - 1].Group == group) lo--;
+        while (hi + 1 < page.Count && page[hi + 1].Group == group) hi++;
+        if (i != lo && i != hi)
+        {
+            var order = page.ToList();
+            order.RemoveAt(i);
+            order.Insert(hi - i <= i - lo ? hi : lo, w);   // nearer end; the front on a tie
+            LayerOrder.Apply(page, order);
+        }
+        w.Group = "";
+        var changed = new List<Widget> { w };
+        changed.AddRange(ClearIfLonely(page, group));
+        return page.Where(changed.Contains).ToList();
+    }
+
+    /// <summary>Duplicate: a group picked as a whole is copied as a new group (a new name) right in front of the original;
+    /// a single widget, or a part picked alone (the copy stays in that group), is copied right in front of itself. Copies
+    /// are 10 px down and right, and unlocked. Returns the copies.</summary>
+    public static List<Widget> Duplicate(IList<Widget> page, EditorPick pick, IEnumerable<string> usedNames)
+    {
+        var source = GroupScope.Targets(page, pick).OrderBy(page.IndexOf).ToList();
+        string? group = source.Count > 1 ? Unique(pick.Widget.Group + " copy", usedNames)
+            : GroupScope.InGroup(page, pick.Widget) ? null   // a part copied alone stays in its group
+            : "";                                             // a leftover group name must not pair the copy with the original
+        var copies = source.Select(s =>
+        {
+            var c = s.Clone();
+            c.X += 10; c.Y += 10;
+            c.Locked = false;   // the copy lands 10 px off, and the next thing to do with it is move it into place
+            if (group is not null) c.Group = group;
+            return c;
+        }).ToList();
+        int at = page.IndexOf(source[^1]) + 1;
+        for (int k = 0; k < copies.Count; k++) page.Insert(at + k, copies[k]);
+        return copies;
+    }
+
+    /// <summary>Delete: removes the widget, the whole group when a group is picked, or one part picked alone. A group left
+    /// with a single member is cleared, so a later copy of that widget does not make a new group with it. Returns what was
+    /// removed, in page order.</summary>
+    public static List<Widget> Delete(IList<Widget> page, EditorPick pick)
+    {
+        var gone = GroupScope.Targets(page, pick).OrderBy(page.IndexOf).ToList();
+        foreach (var w in gone) page.Remove(w);
+        foreach (var g in gone.Select(w => w.Group).Where(g => !string.IsNullOrEmpty(g)).Distinct()) ClearIfLonely(page, g);
+        return gone;
+    }
+
+    private static string Unique(string name, IEnumerable<string> used)
+    {
+        var set = used.ToHashSet();
+        if (!set.Contains(name)) return name;
+        int n = 2;
+        while (set.Contains($"{name} {n}")) n++;
+        return $"{name} {n}";
+    }
+
+    /// <summary>Clears a group name that only one widget on the page still has (a group of one means nothing).</summary>
+    private static List<Widget> ClearIfLonely(IList<Widget> page, string group)
+    {
+        var left = page.Where(x => x.Group == group).ToList();
+        if (left.Count != 1) return new List<Widget>();
+        left[0].Group = "";
+        return left;
+    }
+
     /// <summary>Scales a set of widgets as one object. Created when a resize starts (it remembers how things were);
     /// <see cref="Apply"/> then lays the widgets out for the new outer rectangle, always starting from the remembered state,
     /// so dragging back and forth does not accumulate rounding errors.</summary>

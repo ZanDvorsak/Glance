@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -23,6 +24,7 @@ using Glance.Core.Outputs;
 using Glance.Core.Presets;
 using Glance.Core.Setup;
 using Glance.Core.Sensors;
+using Glance.App.Ui;
 using Glance.Core.Themes;
 using Glance.Core.Threading;
 using SkiaSharp;
@@ -55,6 +57,8 @@ public sealed partial class MainWindow : Window
     private AppTheme _theme;
     private string? _themePath;
     private Widget? _selected;
+    private bool _alone;   // _selected is one part of its group picked on its own (design note group-layers-ungroup)
+    private EditorPick? CurrentPick => _selected is null ? null : new EditorPick(_selected, _alone);
     private bool _syncingLayers;
     private WriteableBitmap? _wb;
     private SKBitmap? _bmp;
@@ -114,7 +118,14 @@ public sealed partial class MainWindow : Window
         _props.ChooseSensor = ChooseSensorAsync;
         _props.FindSensor = id => _hub.Snapshot.FirstOrDefault(s => s.Id == id);
         _props.Monitors = () => _monitorsProbe.Value;
-        _props.Edited += name => { if (name is "Name" or "Visible" or "Locked") RefreshLayers(); UpdateTitle(); };
+        _props.PickAlone = alone => { if (_selected is not null) SelectWidget(_selected, alone); };
+        _props.Ungroup = () => RunGroupAction(GroupAction.Ungroup);
+        _props.TakeOut = () => RunGroupAction(GroupAction.TakeOut);
+        _props.Edited += name =>
+        {
+            if (name is "Name" or "Visible" or "Locked" or "Group") RefreshLayers();
+            UpdateTitle();
+        };
         _monitorsProbe.Poke();
 
         Content = BuildLayout();
@@ -188,7 +199,7 @@ public sealed partial class MainWindow : Window
     {
         _theme.ActivePageIndex = Math.Clamp(index, 0, _theme.Pages.Count - 1);
         _dragging = false; _drag = null; _handle = Handle.None;
-        _selected = null;
+        _selected = null; _alone = false; _lastPick = null;
         RefreshLayers();
         _props.Show(_theme, null);
         RefreshPageBar();
@@ -380,8 +391,10 @@ public sealed partial class MainWindow : Window
         // no cache clearing here: the renderer keys pictures by file and notices files that change on disk, so undo
         // neither decodes every picture again on the UI thread nor restarts videos
         _selected = _theme.Widgets.FirstOrDefault(w => w.Id == selectedId);
+        _alone = _selected is not null && GroupScope.Normalize(_theme.Widgets, new EditorPick(_selected, _alone)).Alone;
+        _lastPick = CurrentPick;
         RefreshLayers();
-        _props.Show(_theme, _selected);
+        _props.Show(_theme, _selected, _alone);
         RefreshPageBar();
         UpdateUndoButtons();
     }
@@ -843,74 +856,132 @@ public sealed partial class MainWindow : Window
         RefreshLayers();
         if (result.Widgets.Count > 0) SelectWidget(result.Widgets[0]);
         _status.Text = result.Missing.Count == 0
-            ? $"Added \"{preset.Name}\". Drag any part to move it all (hold Alt to move one piece)."
+            ? $"Added \"{preset.Name}\". Drag any part to move it all; double-click a part, or click it in Layers, to move it on its own."
             : $"Added \"{preset.Name}\", but no sensor was found for: {string.Join(", ", result.Missing)}. Assign one from the sensor list.";
     }
 
-    /// <summary>Groups the layers selected in the list (Ctrl/Shift+click) so they move and resize as one.</summary>
-    private void GroupSelected()
+    /// <summary>The widgets behind the rows picked in Layers (a group header counts as its whole group).</summary>
+    private List<Widget> PickedInList() => LayerRows.WidgetsOf(_layerRows, _layers.Selection.SelectedIndexes, _theme.Widgets);
+
+    /// <summary>Runs a structural edit (group, ungroup, order, delete, duplicate) as exactly one undo step: edits still
+    /// waiting for the debounce are committed first, then the change, then it is committed at once.</summary>
+    private void OneStep(Action change)
     {
-        var picked = _layers.Selection.SelectedIndexes.Select(i => _theme.Widgets[_theme.Widgets.Count - 1 - i]).ToList();
-        if (picked.Count < 2) { _status.Text = "Select two or more layers first (Ctrl+click or Shift+click in the layer list), then click Group."; return; }
-        var name = GroupOps.NewGroupName(_theme.Pages.SelectMany(p => p.Widgets).Select(w => w.Group));
-        foreach (var w in picked) w.Group = name;
-        var keep = _selected is not null && picked.Contains(_selected) ? _selected : picked[0];
-        RefreshLayers();
-        SelectWidget(keep);
-        _status.Text = $"Grouped {picked.Count} widgets as \"{name}\". Drag to move them together, drag the outline handles to resize them together.";
+        _commitTimer.Stop(); CommitNow();
+        change();
+        _commitTimer.Stop(); CommitNow();
     }
 
-    /// <summary>Breaks the selected widget's group (or the whole selection) back into separate widgets.</summary>
-    private void UngroupSelected()
+    /// <summary>The Group button above Layers, Ctrl+G and Ctrl+Shift+G: Group, Ungroup or Take out, as the selection allows.</summary>
+    private void RunGroupAction(GroupAction want)
     {
-        var targets = _layers.Selection.SelectedIndexes.Select(i => _theme.Widgets[_theme.Widgets.Count - 1 - i]).ToList();
-        if (targets.Count == 0 && _selected is not null) targets.Add(_selected);
-        var groups = targets.Select(w => w.Group).Where(g => !string.IsNullOrEmpty(g)).ToHashSet();
-        if (groups.Count == 0) { _status.Text = "That widget is not in a group."; return; }
-        var affected = _theme.Widgets.Where(w => groups.Contains(w.Group)).ToList();
-        foreach (var w in affected) w.Group = "";
-        var keep = _selected;
-        RefreshLayers();
-        SelectWidget(keep);
-        _status.Text = $"Ungrouped {affected.Count} widgets. They now move and resize on their own.";
+        var picked = PickedInList();
+        var can = GroupScope.ToolbarAction(_theme.Widgets, CurrentPick, picked);
+        if (want == GroupAction.Ungroup && can == GroupAction.TakeOut) want = GroupAction.TakeOut;   // Ctrl+Shift+G on a part: take it out
+        if (want != can)
+        {
+            _status.Text = want == GroupAction.Group
+                ? "Select two or more layers first (Ctrl+click or Shift+click in Layers), then click Group or press Ctrl+G."
+                : "Select a group first (click a widget of it, or its name in Layers), then click Ungroup or press Ctrl+Shift+G.";
+            return;
+        }
+        switch (want)
+        {
+            case GroupAction.Group:
+            {
+                string? name = null;
+                OneStep(() => name = GroupOps.Group(_theme.Widgets, picked, _theme.Pages.SelectMany(p => p.Widgets).Select(w => w.Group)));
+                var keep = _selected is not null && picked.Contains(_selected) ? _selected : picked[^1];
+                SelectWidget(keep);
+                _status.Text = $"Grouped {picked.Count} widgets as \"{name}\". Drag to move them together; double-click one to move it on its own. Ctrl+Shift+G ungroups them.";
+                break;
+            }
+            case GroupAction.Ungroup:
+            {
+                var head = picked.Count > 1 ? picked[0] : _selected!;   // the group highlighted in Layers
+                var group = head.Group;
+                List<Widget> changed = new();
+                OneStep(() => changed = GroupOps.Ungroup(_theme.Widgets, new[] { head }));
+                SelectWidget(head);
+                _status.Text = $"Ungrouped \"{group}\": {changed.Count} widgets now move and resize on their own. Nothing moved; Ctrl+Z groups them again.";
+                break;
+            }
+            case GroupAction.TakeOut:
+            {
+                var w = _selected!;
+                var group = w.Group;
+                OneStep(() => GroupOps.TakeOutOfGroup(_theme.Widgets, w));
+                SelectWidget(w);
+                _status.Text = $"Took \"{w.Name}\" out of \"{group}\". It stays where it is and now moves on its own.";
+                break;
+            }
+        }
     }
 
+    /// <summary>The Group button's look for the current selection: Group, Ungroup or Take out (disabled when none applies).</summary>
+    private void UpdateGroupButton()
+    {
+        var action = GroupScope.ToolbarAction(_theme.Widgets, CurrentPick, PickedInList());
+        var (glyph, text, tip) = action switch
+        {
+            GroupAction.Ungroup => (Glyphs.Ungroup, "Ungroup", "Ungroup (Ctrl+Shift+G): split this group into separate widgets. Nothing moves."),
+            GroupAction.TakeOut => (Glyphs.Ungroup, "Take out", "Take out of group (Ctrl+Shift+G): this widget leaves its group and stays where it is."),
+            GroupAction.Group => (Glyphs.Group, "Group", "Group (Ctrl+G): the selected layers move and resize as one."),
+            _ => (Glyphs.Group, "Group", "Group (Ctrl+G): Ctrl+click or Shift+click two or more layers first. Select a group to ungroup it."),
+        };
+        _groupBtnIcon.Text = glyph;
+        _groupBtnText.Text = text;
+        ToolTip.SetTip(_groupBtn, tip);
+        AutomationProperties.SetName(_groupBtn, text);
+        _groupBtn.IsEnabled = action != GroupAction.None;
+    }
+
+    /// <summary>Delete: the widget, the whole group when a group is picked, or one part picked alone.</summary>
     private void DeleteSelected()
     {
-        if (_selected is null) return;
-        var i = _theme.Widgets.IndexOf(_selected);
-        _theme.Widgets.Remove(_selected);
-        RefreshLayers();
+        if (CurrentPick is not { } pick) return;
+        var i = GroupScope.Targets(_theme.Widgets, pick).Select(_theme.Widgets.IndexOf).Min();
+        List<Widget> gone = new();
+        OneStep(() => gone = GroupOps.Delete(_theme.Widgets, pick));
         SelectWidget(_theme.Widgets.Count == 0 ? null : _theme.Widgets[Math.Min(i, _theme.Widgets.Count - 1)]);
+        if (gone.Count > 1) _status.Text = $"Deleted the group \"{pick.Widget.Group}\" ({gone.Count} widgets). Ctrl+Z brings it back.";
     }
 
+    /// <summary>Duplicate: the widget, the whole group as a new group, or one part picked alone (the copy stays in the group).</summary>
     private void DuplicateSelected()
     {
-        if (_selected is null) return;
-        var c = _selected.Clone(); c.X += 10; c.Y += 10;
-        c.Locked = false;   // the copy lands 10 px off, and the next thing to do with it is move it into place
-        _theme.Widgets.Insert(_theme.Widgets.IndexOf(_selected) + 1, c);
-        RefreshLayers();
-        SelectWidget(c);
+        if (CurrentPick is not { } pick) return;
+        List<Widget> copies = new();
+        OneStep(() => copies = GroupOps.Duplicate(_theme.Widgets, pick, _theme.Pages.SelectMany(p => p.Widgets).Select(w => w.Group)));
+        if (copies.Count > 0) SelectWidget(copies[^1], pick.Alone);
     }
 
-    /// <summary>dir +1 = bring forward, -1 = send backward.</summary>
+    /// <summary>dir +1 = bring forward, -1 = send backward; a group moves as one block, a part alone within its group.</summary>
     private void MoveSelected(int dir)
     {
-        if (_selected is null) return;
-        var i = _theme.Widgets.IndexOf(_selected);
-        var j = i + dir;
-        if (j < 0 || j >= _theme.Widgets.Count) return;
-        _theme.Widgets.Move(i, j);
+        if (CurrentPick is not { } pick) return;
+        bool moved = false;
+        OneStep(() => moved = LayerOrder.Move(_theme.Widgets, pick, dir));
         RefreshLayers();
+        if (!moved && pick.Alone)
+            _status.Text = $"\"{pick.Widget.Name}\" is already at the {(dir > 0 ? "front" : "back")} of its group. Take it out of the group (Ctrl+Shift+G) to move it further.";
     }
 
+    private EditorPick? _lastPick;
 
-    private void SelectWidget(Widget? w, bool fromList = false)
+    /// <summary>Selects a widget: the whole group it belongs to, or only this part when <paramref name="alone"/>.</summary>
+    private void SelectWidget(Widget? w, bool alone = false, bool fromList = false)
     {
         _selected = w;
+        _alone = w is not null && GroupScope.Normalize(_theme.Widgets, new EditorPick(w, alone)).Alone;
         if (!fromList) RefreshLayers();
-        _props.Show(_theme, w);
+        _props.Show(_theme, w, _alone);
+        UpdateGroupButton();
+        // say how to get into or out of a group when the pick changes to one
+        var pick = CurrentPick;
+        if (pick != _lastPick && pick is { } p && GroupScope.StatusText(_theme.Widgets, p) is { } text
+            && (_lastPick is not { } last || last.Alone != p.Alone || last.Widget.Group != p.Widget.Group)) _status.Text = text;
+        _lastPick = pick;
     }
 
     // ---- preview interaction ------------------------------------------------------------------------------------
@@ -935,7 +1006,7 @@ public sealed partial class MainWindow : Window
         var p = ToTheme(e.GetPosition(_preview));
 
         // resize handles of the selected widget take priority over everything underneath (a locked selection has none)
-        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected) is null)
+        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected, _alone) is null)
         {
             var (box, free, members) = SelectionBox();
             var h = Handles.HitTest(box, free, (float)p.X, (float)p.Y, ThemeRenderer.HandleSize, 3);
@@ -948,15 +1019,16 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        // a widget under the pointer, or else the empty space inside a group's box (that picks the whole group);
-        // Alt moves just the one widget under the pointer, so it ignores group boxes
+        // a widget under the pointer picks its whole group, as does the empty space inside a group's box; a double-click, or
+        // Alt, picks the one part under the pointer on its own, and inside a group other parts are picked alone too
         bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        var hit = GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt)?.Widget;
-        if (hit is null) { SelectWidget(null); return; }
-        if (!ReferenceEquals(hit, _selected)) SelectWidget(hit);
-        // widgets of the same group (a premade widget) move together; hold Alt to move just this one.
+        var pick = GroupScope.Press(_theme.Widgets, (float)p.X, (float)p.Y, CurrentPick, alt, doubleClick: e.ClickCount >= 2);
+        if (pick is not { } picked) { SelectWidget(null); return; }
+        if (picked != CurrentPick) SelectWidget(picked.Widget, picked.Alone);
+        var hit = picked.Widget;
+        // a group moves together, a part picked alone moves on its own.
         // A locked widget, or a group with a locked member, is selected but not dragged.
-        _drag = MoveDrag.Start(_theme.Widgets, hit, alt, out var blocker);
+        _drag = MoveDrag.Start(_theme.Widgets, hit, _alone, out var blocker);
         if (blocker is not null) { _status.Text = LockRules.Explain(blocker, hit); return; }
         _dragging = true;
         _dragOffset = new Point(p.X - hit.X, p.Y - hit.Y);
@@ -971,26 +1043,28 @@ public sealed partial class MainWindow : Window
         _drag.MoveHeadTo(Math.Round(p.X - _dragOffset.X), Math.Round(p.Y - _dragOffset.Y));
     }
 
-    /// <summary>Moves the selected widget, and the rest of its group unless <paramref name="single"/> (Alt) is held;
-    /// nothing moves when one of them is locked.</summary>
+    /// <summary>Moves the selected widget, and the rest of its group unless it is picked alone or <paramref name="single"/>
+    /// (Alt) is held; nothing moves when one of them is locked.</summary>
     private void Nudge(double dx, double dy, bool single)
     {
         if (_selected is null) return;
-        if (LockRules.Nudge(_theme.Widgets, _selected, dx, dy, single) is { } blocker) _status.Text = LockRules.Explain(blocker, _selected);
+        if (LockRules.Nudge(_theme.Widgets, _selected, dx, dy, single || _alone) is { } blocker) _status.Text = LockRules.Explain(blocker, _selected);
     }
 
     /// <summary>Ctrl+L: locks the layers selected in the list (or the selected widget), each with its whole group; unlocks
     /// them when they are all locked already.</summary>
     private void ToggleLockSelected()
     {
-        var picked = _layers.Selection.SelectedIndexes.Select(i => _theme.Widgets[_theme.Widgets.Count - 1 - i]).ToList();
+        var picked = PickedInList();
         if (picked.Count == 0 && _selected is not null) picked.Add(_selected);
-        var targets = LockRules.ToggleTargets(_theme.Widgets, picked);
+        // a part picked alone locks alone; several rows, or a group, lock whole groups
+        bool alone = _alone && picked.Count == 1 && ReferenceEquals(picked[0], _selected);
+        var targets = LockRules.ToggleTargets(_theme.Widgets, picked, alone);
         if (targets.Count == 0) { _status.Text = "Select a widget first, then press Ctrl+L to lock or unlock it."; return; }
         var locked = LockRules.Toggle(targets);
         var keep = _selected;
         RefreshLayers();
-        SelectWidget(keep);
+        SelectWidget(keep, _alone);
         var what = targets.Count == 1 ? $"\"{targets[0].Name}\"" : $"{targets.Count} widgets";
         _status.Text = locked
             ? $"Locked {what}. Drags, resize handles and arrow keys leave {(targets.Count == 1 ? "it" : "them")} in place; typed values still apply."
@@ -1010,14 +1084,14 @@ public sealed partial class MainWindow : Window
     private void UpdateCursor(Point p, bool alt)
     {
         Handle h = Handle.None;
-        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected) is null)
+        if (_selected is not null && LockRules.ResizeBlocker(_theme.Widgets, _selected, _alone) is null)
         {
             var (box, free, _) = SelectionBox();
             h = Handles.HitTest(box, free, (float)p.X, (float)p.Y, ThemeRenderer.HandleSize, 3);
         }
         // locked things get the plain arrow: a press selects them but does not drag
-        bool movable = h == Handle.None && GroupOps.HitTest(_theme.Widgets, (float)p.X, (float)p.Y, _selected, ignoreGroups: alt) is { } hit
-            && LockRules.Blocker(LockRules.MoveSet(_theme.Widgets, hit.Widget, alt), hit.Widget) is null;
+        bool movable = h == Handle.None && GroupScope.Press(_theme.Widgets, (float)p.X, (float)p.Y, CurrentPick, alt, false) is { } hit
+            && LockRules.Blocker(GroupScope.Targets(_theme.Widgets, hit), hit.Widget) is null;
         var type = h switch
         {
             Handle.TopLeft => StandardCursorType.TopLeftCorner,
@@ -1037,7 +1111,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The selected widget, and the box its resize handles sit on: the whole group's outline when it belongs to one.</summary>
     private (SKRect box, bool free, List<Widget> members) SelectionBox()
     {
-        var members = GroupOps.Members(_theme.Widgets, _selected!);
+        var members = GroupScope.Targets(_theme.Widgets, new EditorPick(_selected!, _alone));
         return members.Count > 1
             ? (GroupOps.Union(members), true, members)
             : (_selected!.LastBounds, Handles.IsFree(_selected), members);
@@ -1086,6 +1160,15 @@ public sealed partial class MainWindow : Window
             if (e.Key == Key.Z && !shift) { DoUndo(); e.Handled = true; return; }
             if (e.Key == Key.Y || (e.Key == Key.Z && shift)) { DoRedo(); e.Handled = true; return; }
             if (e.Key == Key.L && !shift) { ToggleLockSelected(); e.Handled = true; return; }
+            if (e.Key == Key.G) { RunGroupAction(shift ? GroupAction.Ungroup : GroupAction.Group); e.Handled = true; return; }
+        }
+        if (e.Key == Key.Escape && _selected is not null)
+        {
+            // one level up: a part alone -> its whole group -> nothing
+            var up = GroupScope.Escape(_theme.Widgets, CurrentPick);
+            SelectWidget(up?.Widget, up?.Alone ?? false);
+            e.Handled = true;
+            return;
         }
         if (_selected is null) return;
         var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
@@ -1151,7 +1234,7 @@ public sealed partial class MainWindow : Window
                 _preview.Height = _theme.Height * _scale;
                 _sizeText.Text = $"{_theme.Width} × {_theme.Height} px, shown at {_scale * 100:0}%";
             }
-            _renderer.Render(_canvas!, _theme, _hub, _selected);
+            _renderer.Render(_canvas!, _theme, _hub, _selected, selectedAlone: _alone);
             _props.RefreshPosition();   // a group's X, Y, Width and Height follow where its widgets were just drawn
             SetStageBackdrop(Backgrounds.IsSeeThrough(Backgrounds.Of(_theme, _theme.ActivePage)));
             using var fb = _wb!.Lock();

@@ -59,7 +59,9 @@ public sealed class ThemeRenderer : IDisposable
     public const float HandleSize = 6;
 
     /// <param name="page">Which page to draw; the theme's active (editor) page when null.</param>
-    public void Render(SKCanvas canvas, Theme theme, ISensorSource? sensors, Widget? selected = null, ThemePage? page = null)
+    /// <param name="selectedAlone">The selected widget is one part of its group picked on its own: its own box gets the
+    /// handles, and the group's outline is drawn thin and dashed around it (design note <c>group-layers-ungroup</c>).</param>
+    public void Render(SKCanvas canvas, Theme theme, ISensorSource? sensors, Widget? selected = null, ThemePage? page = null, bool selectedAlone = false)
     {
         Index(sensors);
         _theme = theme;
@@ -100,19 +102,22 @@ public sealed class ThemeRenderer : IDisposable
                 PathEffect = SKPathEffect.CreateDash(new[] { 4f, 3f }, 0) };
             canvas.DrawRect(selected.LastBounds, p);
 
-            // a widget in a group is resized as a whole: draw the group's outline and put the handles on it
-            var members = GroupOps.Members(page.Widgets, selected);
+            // a widget in a group is resized as a whole: draw the group's outline and put the handles on it. A part picked
+            // alone keeps its own handles; its group's outline is drawn thin and dashed so it shows which group it is in
+            var group = GroupOps.Members(page.Widgets, selected);
+            var members = selectedAlone ? new List<Widget> { selected } : group;
             var box = members.Count > 1 ? GroupOps.Union(members) : selected.LastBounds;
-            if (members.Count > 1)
+            if (group.Count > 1)
             {
-                using var gp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, Color = new SKColor(0xFF, 0xC8, 0x40), IsAntialias = true };
-                canvas.DrawRect(box, gp);
+                using var gp = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = selectedAlone ? 1f : 1.5f, Color = new SKColor(0xFF, 0xC8, 0x40, (byte)(selectedAlone ? 0xA0 : 0xFF)), IsAntialias = true,
+                    PathEffect = selectedAlone ? SKPathEffect.CreateDash(new[] { 2f, 3f }, 0) : null };
+                canvas.DrawRect(GroupOps.Union(group), gp);
             }
 
             using var fill = new SKPaint { Style = SKPaintStyle.Fill, Color = SKColors.White, IsAntialias = true };
             using var edge = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, Color = new SKColor(0x40, 0xC4, 0xFF), IsAntialias = true };
             // a locked widget (or a group with a locked member) cannot be resized by hand: a lock badge instead of handles
-            if (LockRules.ResizeBlocker(page.Widgets, selected) is not null)
+            if (LockRules.ResizeBlocker(page.Widgets, selected, selectedAlone) is not null)
             {
                 DrawLockBadge(canvas, box, theme.Width, theme.Height, edge);
                 return;

@@ -39,6 +39,11 @@ public sealed class PropertiesPanel : ScrollViewer
     public Func<string, SensorInfo?>? FindSensor { get; set; }
     /// <summary>This PC's monitors, for the screen size list (read off the UI thread by the host).</summary>
     public Func<IReadOnlyList<NamedMonitor>>? Monitors { get; set; }
+    /// <summary>The group buttons under Group: pick the whole group (false) or this part on its own (true).</summary>
+    public Action<bool>? PickAlone { get; set; }
+    /// <summary>The group buttons under Group: Ungroup (a group picked) or Take out of group (a part picked alone).</summary>
+    public Action? Ungroup { get; set; }
+    public Action? TakeOut { get; set; }
 
     private static readonly Lazy<string[]> Fonts = new(() =>
         Avalonia.Media.FontManager.Current.SystemFonts.Select(f => f.Name).Distinct().OrderBy(n => n).ToArray());
@@ -55,9 +60,13 @@ public sealed class PropertiesPanel : ScrollViewer
     }
 
     private Theme? _theme;
+    private bool _alone;   // the widget is one part of its group, picked on its own
 
-    public void Show(Theme theme, Widget? w)
+    /// <param name="alone">The widget is one part of its group picked on its own (design note <c>group-layers-ungroup</c>):
+    /// the position fields then act on it alone.</param>
+    public void Show(Theme theme, Widget? w, bool alone = false)
     {
+        _alone = alone;
         if (_target is not null) _target.PropertyChanged -= OnModelChanged;
         _theme = theme;
         _updaters.Clear();
@@ -87,7 +96,7 @@ public sealed class PropertiesPanel : ScrollViewer
         {
             _target = w;
             Title(Kit.KindIcon(w.Kind, 18), Kit.KindName(w.Kind), Kit.KindHint(w.Kind));
-            Text("Name", "Name"); Check("Visible", "Visible"); Check("Locked", "Locked"); Text("Group", "Group");
+            Text("Name", "Name"); Check("Visible", "Visible"); Check("Locked", "Locked"); Text("Group", "Group"); GroupButtons();
             switch (w.Kind)
             {
                 case WidgetKind.Text:
@@ -185,7 +194,7 @@ public sealed class PropertiesPanel : ScrollViewer
     /// </summary>
     private void Position(bool box)
     {
-        var fields = _position = new PositionFields(_theme!.Widgets, (Widget)_target!);
+        var fields = _position = new PositionFields(_theme!.Widgets, (Widget)_target!, _alone);
         Section("Position and size");
         var refreshers = new List<Action>();
         void Field(string name, double min, double max, bool boxOnly)
@@ -221,10 +230,9 @@ public sealed class PropertiesPanel : ScrollViewer
         _stack.Children.Add(hint);
         refreshers.Add(() =>
         {
-            hint.IsVisible = fields.IsGroup;
-            if (fields.IsGroup)
-                hint.Text = $"These numbers are the outline of {((Widget)_target!).Group} ({fields.Count} widgets). Changing them moves or scales "
-                    + "the whole group, as dragging it does. To change this widget on its own, clear its Group.";
+            var text = GroupScope.PositionHint(_theme!.Widgets, new EditorPick((Widget)_target!, _alone));
+            hint.IsVisible = text is not null;
+            if (text is not null) hint.Text = text;
         });
         _refreshPosition = () =>
         {
@@ -233,6 +241,29 @@ public sealed class PropertiesPanel : ScrollViewer
         };
         foreach (var name in PositionFields.Names) _updaters[name] = _refreshPosition;
         _refreshPosition();
+    }
+
+    /// <summary>
+    /// Under Group, for a widget in a group: "Edit this part alone" and "Ungroup" while the whole group is picked;
+    /// "Whole group" and "Take out of group" while this part is picked on its own. Hidden otherwise; it follows a Group
+    /// typed in the box above.
+    /// </summary>
+    private void GroupButtons()
+    {
+        var w = (Widget)_target!;
+        bool alone = _alone;
+        var pick = Kit.Button(alone ? "Whole group" : "Edit this part alone", () => PickAlone?.Invoke(!alone), alone ? Glyphs.Group : null);
+        ToolTip.SetTip(pick, alone ? "Select the whole group again (Esc)" : "Select only this widget, so dragging, the handles, the arrow keys and X/Y move it on its own (or double-click it on the screen)");
+        var split = Kit.Button(alone ? "Take out of group" : "Ungroup", () => (alone ? TakeOut : Ungroup)?.Invoke(), Glyphs.Ungroup);
+        ToolTip.SetTip(split, alone ? "Take this widget out of its group; it stays where it is (Ctrl+Shift+G)" : "Split the group into separate widgets; nothing moves (Ctrl+Shift+G)");
+        var row = new WrapPanel { Orientation = Orientation.Horizontal, Children = { pick, split } };
+        pick.Margin = new Thickness(0, 0, Tokens.S2, Tokens.S1);
+        split.Margin = new Thickness(0, 0, 0, Tokens.S1);
+        void Update() => row.IsVisible = _theme is not null && GroupScope.InGroup(_theme.Widgets, w);
+        Update();
+        var previous = _updaters.TryGetValue("Group", out var p) ? p : null;
+        _updaters["Group"] = () => { previous?.Invoke(); Update(); };
+        _stack.Children.Add(row);
     }
 
     /// <summary>Brings the position fields up to date after the preview has drawn: a group's outline comes from where its
